@@ -207,8 +207,10 @@ def ws_kandidaten(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
         return
     start = time.monotonic()
     auswahl = v.einstellungen.get("auswahl") or []
-    liste = kandidaten(hass, auswahl)
-    connection.send_result(msg["id"], {"auswahl": auswahl, "geraete": liste, "dauer_s": round(time.monotonic() - start, 3)})
+    zeiten: dict = {}
+    liste = kandidaten(hass, auswahl, zeiten)
+    connection.send_result(msg["id"], {"auswahl": auswahl, "geraete": liste, "dauer_s": round(time.monotonic() - start, 3),
+                                       "zeiten": zeiten})
 
 
 @websocket_api.websocket_command({

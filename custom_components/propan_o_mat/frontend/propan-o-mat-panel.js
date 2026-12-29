@@ -292,8 +292,9 @@ class PropanOMatPanel extends HTMLElement {
       try { wahl = localStorage.getItem("propan_o_mat_geraet"); } catch (e) { /* egal */ }
       this._geraet = this._geraete.find((d) => d.id === wahl) || this._geraete[0] || null;
       // Liste der ESPHome-Geräte zur Auswahl nur holen, wenn sie gebraucht wird (Einstellungen offen oder noch keine Waage)
-      if (this._tab === "einstellungen" || !this._geraete.length) this._kandLaden();
+      // erst nach der Auswertung: HA arbeitet Anfragen nacheinander ab, die Liste soll die Anzeige nicht aufhalten
       await this._auswerten();
+      if (this._tab === "einstellungen" || !this._geraete.length) this._kandLaden();
     } catch (e) {
       if (versuch < 2) { await new Promise((ok) => setTimeout(ok, 1500)); return this._geraeteLaden(versuch + 1); }   // Verbindung beim Start noch nicht bereit
       this._fehler = fehlerText(e);
@@ -306,6 +307,7 @@ class PropanOMatPanel extends HTMLElement {
     try {
       this._kand = await this._hass.callWS({ type: "propan_o_mat/kandidaten" });
       this._zeiten.kand_ha = this._kand.dauer_s;
+      this._zeiten.kand_teile = this._kand.zeiten;
     } catch (e) {
       this._kand = { fehler: fehlerText(e) };
     }
@@ -793,6 +795,8 @@ class PropanOMatPanel extends HTMLElement {
         ${this._tile("Geräteliste", s(z.kand), z.kand_ha === undefined ? "ESPHome-Geräte" : `HA ${num(z.kand_ha, 2)} s`)}
         ${this._tile("Auswertung", s(z.auswertung), d.dauer_s === undefined ? "" : `HA ${num(d.dauer_s, 1)} s${d.aus_cache ? " (zwischengespeichert)" : `, davon Lesen ${num(d.dauer_lesen_s, 1)} s`}`)}
       </div>
+      ${z.kand_teile ? `<p class="note">Geräteliste in HA: Vorbereitung ${num(z.kand_teile.start, 2)} s · ${z.kand_teile.anzahl} ESPHome-Geräte
+        ${num(z.kand_teile.geraete, 2)} s · Entitäten ohne Gerät ${num(z.kand_teile.ohne_geraet, 2)} s</p>` : ""}
       <p class="note">Gesamtzeit bis zur Antwort, darunter die Rechenzeit in HA. Ist die Gesamtzeit viel größer als die Zeit in HA, wartet die Anfrage auf der Verbindung (z. B. weil die App beim Öffnen gerade alle Zustände lädt).</p>
     </div>`;
   }

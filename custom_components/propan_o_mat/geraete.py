@@ -8,6 +8,7 @@ den Präfix der Entitäts-ID gruppiert: sensor.<präfix>_waage_rohwert, sensor.<
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 from homeassistant.core import HomeAssistant
@@ -84,13 +85,16 @@ def erstauswahl(hass: HomeAssistant) -> list[str]:
     return sorted(_auto_geraete(hass)) + [w.schluessel for w in _praefix_waagen(hass, set())]
 
 
-def kandidaten(hass: HomeAssistant, auswahl: list[str] | None = None) -> list[dict]:
+def kandidaten(hass: HomeAssistant, auswahl: list[str] | None = None, zeiten: dict | None = None) -> list[dict]:
     """Geräte für die Auswahl im Panel: alle ESPHome-Geräte (dazu gewählte, auch wenn sie nicht von ESPHome sind).
     „rohwert“ = Gerät hat den Sensor „Waage Rohwert“, ist also sehr wahrscheinlich eine PROPAN-O-MAT."""
+    zeiten = {} if zeiten is None else zeiten
+    t = time.monotonic()
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     gewaehlt = set(auswahl or [])
     esphome = {e.entry_id for e in hass.config_entries.async_entries("esphome")}
+    zeiten["start"] = round(time.monotonic() - t, 3)
     liste = []
     for dev in list(dev_reg.devices.values()):
         if not (dev.config_entries & esphome) and dev.id not in gewaehlt:
@@ -98,8 +102,12 @@ def kandidaten(hass: HomeAssistant, auswahl: list[str] | None = None) -> list[di
         rohwert = any(e.domain == "sensor" and _ist_roh(e) for e in er.async_entries_for_device(ent_reg, dev.id))
         liste.append({"id": dev.id, "name": _geraetename(dev), "rohwert": rohwert,
                       "modell": " ".join(x for x in (dev.manufacturer, dev.model) if x) or None})
+    zeiten["geraete"] = round(time.monotonic() - t - zeiten["start"], 3)
+    zeiten["anzahl"] = len(liste)
+    t = time.monotonic()
     for w in _praefix_waagen(hass, set()):
         liste.append({"id": w.schluessel, "name": w.name, "rohwert": True, "modell": "Entitäten ohne Gerät"})
+    zeiten["ohne_geraet"] = round(time.monotonic() - t, 3)
     return sorted(liste, key=lambda k: (not k["rohwert"], k["name"].lower()))
 
 

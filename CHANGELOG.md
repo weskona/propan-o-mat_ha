@@ -15,6 +15,11 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Geändert
+- Panel holt die Geräteliste erst nach der Auswertung – HA arbeitet die Anfragen nacheinander ab, eine langsame Liste hält
+  die Anzeige so nicht mehr auf
+- Ladezeiten schlüsseln die Rechenzeit der Geräteliste in HA in ihre Teilschritte auf
+
 ## [1.1.4] - 2026-12-29
 
 ### Geändert
