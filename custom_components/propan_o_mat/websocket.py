@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import statistics
+import time
 from typing import Any
 
 import voluptuous as vol
@@ -45,11 +46,13 @@ def _zahl(hass, eid):
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/geraete"})
 @callback
 def ws_geraete(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    start = time.monotonic()
     v = _verwaltung(hass, connection, msg)
     if v is None:
         return
     v.aktualisieren()
     connection.send_result(msg["id"], {
+        "dauer_s": round(time.monotonic() - start, 3),
         "version": VERSION,
         "wach_entity": WACH_ENTITY if hass.states.get(WACH_ENTITY) else None,
         "auswahl": v.einstellungen.get("auswahl"),
@@ -202,8 +205,10 @@ def ws_kandidaten(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     v = _verwaltung(hass, connection, msg)
     if v is None:
         return
+    start = time.monotonic()
     auswahl = v.einstellungen.get("auswahl") or []
-    connection.send_result(msg["id"], {"auswahl": auswahl, "geraete": kandidaten(hass, auswahl)})
+    liste = kandidaten(hass, auswahl)
+    connection.send_result(msg["id"], {"auswahl": auswahl, "geraete": liste, "dauer_s": round(time.monotonic() - start, 3)})
 
 
 @websocket_api.websocket_command({

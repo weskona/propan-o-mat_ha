@@ -278,27 +278,39 @@ class PropanOMatPanel extends HTMLElement {
 
   async _geraeteLaden(versuch = 0) {
     try {
-      const [r, kand] = await Promise.all([
-        this._hass.callWS({ type: "propan_o_mat/geraete" }),
-        this._hass.callWS({ type: "propan_o_mat/kandidaten" }).catch((e) => ({ fehler: fehlerText(e) })),
-      ]);
+      const t = performance.now();
+      const r = await this._hass.callWS({ type: "propan_o_mat/geraete" });
+      this._zeiten.geraete = performance.now() - t;
+      this._zeiten.geraete_ha = r.dauer_s;
       // Nach einem Update ohne Neustart liefert HA schon das neue Panel, die Integration im Speicher ist aber noch die alte
       this._versionFehler = r.version && r.version !== PANEL_VERSION
         ? `Home Assistant neu starten: Das Panel ist schon Version ${PANEL_VERSION}, die Integration läuft noch mit ${r.version}.` : null;
       this._fehler = this._versionFehler;
-      this._kand = kand;
-      if (this._zeiten && this._zeiten.geraete === undefined) this._zeiten.geraete = performance.now() - this._zeiten.start;
       this._geraete = r.geraete;
       this._wach = r.wach_entity;
       let wahl = null;
       try { wahl = localStorage.getItem("propan_o_mat_geraet"); } catch (e) { /* egal */ }
       this._geraet = this._geraete.find((d) => d.id === wahl) || this._geraete[0] || null;
+      // Liste der ESPHome-Geräte zur Auswahl nur holen, wenn sie gebraucht wird (Einstellungen offen oder noch keine Waage)
+      if (this._tab === "einstellungen" || !this._geraete.length) this._kandLaden();
       await this._auswerten();
     } catch (e) {
       if (versuch < 2) { await new Promise((ok) => setTimeout(ok, 1500)); return this._geraeteLaden(versuch + 1); }   // Verbindung beim Start noch nicht bereit
       this._fehler = fehlerText(e);
       this._render();
     }
+  }
+
+  async _kandLaden() {
+    const t = performance.now();
+    try {
+      this._kand = await this._hass.callWS({ type: "propan_o_mat/kandidaten" });
+      this._zeiten.kand_ha = this._kand.dauer_s;
+    } catch (e) {
+      this._kand = { fehler: fehlerText(e) };
+    }
+    this._zeiten.kand = performance.now() - t;
+    if (this._tab === "einstellungen" || !this._geraete?.length) this._render();
   }
 
   async _auswerten() {
@@ -767,7 +779,7 @@ class PropanOMatPanel extends HTMLElement {
     const worte = t.split(/\s+/);                                       // alle getippten Wortteile müssen vorkommen
     const teil = treffer.length ? treffer : frei.filter((g) => worte.every((w) => g.name.toLowerCase().includes(w)));
     if (teil.length !== 1) { this._meldung(teil.length ? "Mehrere Geräte passen – bitte genauer" : "Kein ESPHome-Gerät mit diesem Namen", true); return; }
-    if (await this._ws({ type: "propan_o_mat/auswahl", geraete: [...(k.auswahl || []), teil[0].id] }, `${teil[0].name} hinzugefügt`)) await this._geraeteLaden();
+    if (await this._ws({ type: "propan_o_mat/auswahl", geraete: [...(k.auswahl || []), teil[0].id] }, `${teil[0].name} hinzugefügt`)) { await this._kandLaden(); await this._geraeteLaden(); }
   }
 
   _diagnose() {
@@ -777,10 +789,11 @@ class PropanOMatPanel extends HTMLElement {
       <div class="hd"><div class="ttl">Ladezeiten</div><div class="lbl">Version ${PANEL_VERSION}</div></div>
       <div class="tiles t3">
         ${this._tile("Erste Anzeige", s(z.anzeige), this._ausCache ? "aus dem Speicher" : "nach dem Laden")}
-        ${this._tile("Waagen", s(z.geraete), "Liste von HA")}
+        ${this._tile("Waagen", s(z.geraete), z.geraete_ha === undefined ? "Liste von HA" : `HA ${num(z.geraete_ha, 2)} s`)}
+        ${this._tile("Geräteliste", s(z.kand), z.kand_ha === undefined ? "ESPHome-Geräte" : `HA ${num(z.kand_ha, 2)} s`)}
         ${this._tile("Auswertung", s(z.auswertung), d.dauer_s === undefined ? "" : `HA ${num(d.dauer_s, 1)} s${d.aus_cache ? " (zwischengespeichert)" : `, davon Lesen ${num(d.dauer_lesen_s, 1)} s`}`)}
       </div>
-      <p class="note">Zeiten seit dem Öffnen des Panels. Ist „Auswertung“ viel größer als die Zeit in HA, liegt es an der Verbindung.</p>
+      <p class="note">Gesamtzeit bis zur Antwort, darunter die Rechenzeit in HA. Ist die Gesamtzeit viel größer als die Zeit in HA, wartet die Anfrage auf der Verbindung (z. B. weil die App beim Öffnen gerade alle Zustände lädt).</p>
     </div>`;
   }
 
@@ -839,6 +852,7 @@ class PropanOMatPanel extends HTMLElement {
         this._tab = el.dataset.tab;
         try { localStorage.setItem("propan_o_mat_tab", this._tab); } catch (x) { /* egal */ }
         this._render();
+        if (this._tab === "einstellungen") this._kandLaden();
         break;
       case "tage":
         this._tage = Number(el.dataset.tage);
@@ -882,7 +896,7 @@ class PropanOMatPanel extends HTMLElement {
         break;
       case "waage-weg": {
         const g = (this._kand.auswahl || []).filter((x) => x !== el.dataset.id);
-        if (await this._ws({ type: "propan_o_mat/auswahl", geraete: g }, "Entfernt")) await this._geraeteLaden();
+        if (await this._ws({ type: "propan_o_mat/auswahl", geraete: g }, "Entfernt")) { await this._kandLaden(); await this._geraeteLaden(); }
         break;
       }
       case "korrektur": {

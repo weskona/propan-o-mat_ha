@@ -15,6 +15,12 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Geändert
+- Panel holt die Liste der ESPHome-Geräte nur noch, wenn die Einstellungen offen sind (oder noch keine Waage gewählt ist) –
+  beim Öffnen bleibt nur eine Anfrage für die Waagen
+- Ladezeiten zeigen für Waagen und Geräteliste zusätzlich die Rechenzeit in HA; so lässt sich erkennen, ob HA oder die
+  Verbindung bremst
+
 ## [1.1.3] - 2026-12-29
 
 ### Geändert
