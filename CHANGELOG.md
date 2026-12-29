@@ -15,6 +15,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+## [1.1.5] - 2026-12-29
+
 ### Geändert
 - Panel holt die Geräteliste erst nach der Auswertung – HA arbeitet die Anfragen nacheinander ab, eine langsame Liste hält
   die Anzeige so nicht mehr auf
@@ -99,7 +101,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 - Kalibrierhilfe mit Referenzgewichten (Vorschlag für Nullpunkt und Faktor, Fehler bei voller Flasche, Linearität)
 - Installation über HACS (benutzerdefiniertes Repository)
 
-[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.4...HEAD
+[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.5...HEAD
+[1.1.5]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.1...v1.1.2

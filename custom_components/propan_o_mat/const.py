@@ -1,7 +1,7 @@
 """Konstanten der PROPAN-O-MAT-Integration."""
 
 DOMAIN = "propan_o_mat"
-VERSION = "1.1.4"
+VERSION = "1.1.5"
 
 PANEL_URL = "propan-o-mat"
 PANEL_ELEMENT = "propan-o-mat-panel"
