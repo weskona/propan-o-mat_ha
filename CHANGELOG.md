@@ -15,6 +15,12 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Behoben
+- Panel erkennt, wenn nach einem Update noch die alte Integration läuft (HA nicht neu gestartet), und sagt das, statt
+  „Keine Waage gefunden“ zu zeigen; die Geräteliste zeigt ihren Fehler
+- Panel-Datei wird vom Browser zwischengespeichert (versionierte Adresse), lädt also nicht bei jedem Öffnen neu
+- Hinweis „Keine Waage gefunden“ nennt nicht mehr die lokale `gasflaschenwaage.yaml`
+
 ## [1.1.0] - 2026-12-29
 
 ### Hinzugefügt

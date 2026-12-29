@@ -132,6 +132,7 @@ const LOGO = `<svg viewBox="0 0 64 64"><defs><linearGradient id="fl" x1="0" y1="
 const TABS = [["uebersicht", "Übersicht"], ["analyse", "Analyse"], ["kalibrierung", "Kalibrierung"], ["protokoll", "Protokoll"],
   ["einstellungen", `<ha-icon icon="mdi:cog-outline"></ha-icon>`, "Einstellungen"]];
 /* Fehler aus callWS lesbar machen (HA liefert {code, message}, manchmal auch nur einen Code) */
+const PANEL_VERSION = "1.1.0";   // beim Bauen aus const.py eingesetzt
 const fehlerText = (e) => (e && (e.message || e.code)) || (e && typeof e === "object" ? JSON.stringify(e) : String(e));
 const ZEITRAUM = [[1, "1 T"], [7, "7 T"], [30, "30 T"], [90, "90 T"], [365, "1 J"]];
 
@@ -254,9 +255,15 @@ class PropanOMatPanel extends HTMLElement {
 
   async _geraeteLaden(versuch = 0) {
     try {
-      const r = await this._hass.callWS({ type: "propan_o_mat/geraete" });
-      this._fehler = null;
-      this._kand = await this._hass.callWS({ type: "propan_o_mat/kandidaten" }).catch(() => null);
+      const [r, kand] = await Promise.all([
+        this._hass.callWS({ type: "propan_o_mat/geraete" }),
+        this._hass.callWS({ type: "propan_o_mat/kandidaten" }).catch((e) => ({ fehler: fehlerText(e) })),
+      ]);
+      // Nach einem Update ohne Neustart liefert HA schon das neue Panel, die Integration im Speicher ist aber noch die alte
+      this._versionFehler = r.version && r.version !== PANEL_VERSION
+        ? `Home Assistant neu starten: Das Panel ist schon Version ${PANEL_VERSION}, die Integration läuft noch mit ${r.version}.` : null;
+      this._fehler = this._versionFehler;
+      this._kand = kand;
       this._geraete = r.geraete;
       this._wach = r.wach_entity;
       let wahl = null;
@@ -276,7 +283,7 @@ class PropanOMatPanel extends HTMLElement {
     this._render();
     try {
       this._daten = await this._hass.callWS({ type: "propan_o_mat/auswertung", geraet: this._geraet.id, tage: this._tage });
-      this._fehler = null;
+      this._fehler = this._versionFehler || null;
     } catch (e) {
       this._fehler = fehlerText(e);
     }
@@ -325,9 +332,9 @@ class PropanOMatPanel extends HTMLElement {
     inhalt.classList.toggle("load", this._laedt);
     if (!this._geraete.length) {
       inhalt.innerHTML = `<div class="grid two"><div class="col"><div class="panel"><div class="hd"><div class="ttl">Keine Waage gefunden</div></div>
-        <p class="note">Das Panel sucht Geräte mit dem Sensor <b>„Waage Rohwert“</b> aus der ESPHome-Firmware <b>gasflaschenwaage.yaml</b>.
-        Die Waage in Home Assistant hinzufügen (Einstellungen → Geräte & Dienste → ESPHome) und dabei aufwecken (WAKE-Taster oder USB) –
-        oder das Gerät unter „Waagen“ von Hand als Waage wählen.
+        <p class="note">Das Panel sucht automatisch Geräte mit dem Sensor <b>„Waage Rohwert“</b> aus der PROPAN-O-MAT-Firmware.
+        Die Waage muss in Home Assistant eingebunden sein (Einstellungen → Geräte & Dienste → ESPHome; beim Hinzufügen aufwecken mit
+        WAKE-Taster oder USB). Oder das Gerät unten unter „Waagen“ von Hand als Waage wählen.
         ${this._fehler ? `<br><span class="c-red">Fehler: ${esc(this._fehler)}</span>` : ""}</p>
         <div class="btns" style="margin-top:14px"><button class="btn cyan" data-act="neu">Erneut suchen</button></div></div></div>
         <div class="col">${this._waagenAuswahl()}</div></div>`;
@@ -709,8 +716,7 @@ class PropanOMatPanel extends HTMLElement {
           <div class="fld"><label for="temp">Temperatursensor am Aufstellort</label>
             <select class="in" id="temp"><option value="">– keiner –</option>${temps.map((s) => `<option value="${esc(s.entity_id)}" ${s.entity_id === this._geraet.temp_entity ? "selected" : ""}>${esc(s.attributes.friendly_name || s.entity_id)}</option>`).join("")}</select></div>
           <p class="note">Wird mit jedem Messwert gespeichert. Daraus berechnet die Analyse, wie stark die Temperatur das Gewicht verschiebt.
-            Die Integration schreibt den Wert außerdem bei jedem Aufwachen in die Waage – für den Temperaturausgleich direkt im Gerät
-            ${this._geraet.entitaeten.temp_in ? "" : `<span class="c-orange">(braucht die aktuelle Firmware mit „Temperatur Aufstellort“)</span>`}.</p>
+            Die Integration schreibt den Wert außerdem bei jedem Aufwachen in die Waage – für den Temperaturausgleich direkt im Gerät${this._geraet.entitaeten.temp_in ? "" : ` <span class="c-orange">(braucht die aktuelle Firmware mit „Temperatur Aufstellort“)</span>`}.</p>
         </div>
       </div>
     </div>`;
@@ -718,7 +724,8 @@ class PropanOMatPanel extends HTMLElement {
 
   _waagenAuswahl() {
     const k = this._kand;
-    if (!k) return `<div class="panel"><div class="hd"><div class="ttl">Waagen</div></div><p class="note">Geräteliste nicht verfügbar.</p></div>`;
+    if (!k || k.fehler) return `<div class="panel"><div class="hd"><div class="ttl">Waagen</div></div><p class="note">Geräteliste nicht verfügbar${k?.fehler ? `: <span class="c-red">${esc(k.fehler)}</span>` : "."}
+      ${k?.fehler && /unknown|unbekannt/i.test(k.fehler) ? "<br>Meist hilft ein Neustart von Home Assistant nach dem Update der Integration." : ""}</p></div>`;
     const auto = k.auswahl === null || k.auswahl === undefined;
     const gewaehlt = new Set(auto ? k.geraete.filter((g) => g.auto).map((g) => g.id) : k.auswahl);
     return `<div class="panel">

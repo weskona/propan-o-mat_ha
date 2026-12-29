@@ -22,7 +22,7 @@ def registrieren_http(hass: HomeAssistant) -> None:
 async def async_panel_anmelden(hass: HomeAssistant) -> None:
     if not hass.data.get(_HTTP):                       # statische Pfade lassen sich nur einmal je HA-Lauf anmelden
         await hass.http.async_register_static_paths([
-            StaticPathConfig(STATIC_URL, os.path.join(os.path.dirname(__file__), "frontend"), cache_headers=False)])
+            StaticPathConfig(STATIC_URL, os.path.join(os.path.dirname(__file__), "frontend"), cache_headers=True)])
         hass.data[_HTTP] = True
     if PANEL_URL in hass.data.get(frontend.DATA_PANELS, {}):
         return
