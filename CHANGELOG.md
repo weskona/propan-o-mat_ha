@@ -15,6 +15,10 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Behoben
+- Panel lud bei vielen Entitäten in HA lange (mehrere Sekunden, HA dabei blockiert): Die Suche nach Waagen hat für jede
+  Entität die Namensliste neu aufbereitet. Jetzt einmal vorab – über 200-mal schneller
+
 ## [1.1.2] - 2026-12-29
 
 ### Geändert

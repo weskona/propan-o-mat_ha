@@ -32,21 +32,47 @@ def _namen(alt: bool = True) -> list[tuple[str, str, str]]:
     return liste + ([(r, dom, n) for r, (dom, n) in ALT_NAMEN.items()] if alt else [])
 
 
-def _rolle_von(domain: str, name: str | None, object_id: str, alt: bool = True) -> str | None:
+def _tabellen(alt: bool):
+    """Einmal vorab: Namen → Rolle (Kleinschreibung) und Slugs (längste zuerst) je Domäne.
+    Die Suche läuft über alle Entitäten in HA – pro Entität darf nur nachgeschlagen werden."""
+    namen: dict[tuple[str, str], str] = {}
+    slugs: dict[str, list[tuple[str, str]]] = {}
     for rolle, dom, fw_name in _namen(alt):
-        if dom == domain and name and name.strip().lower() == fw_name.lower():
+        namen.setdefault((dom, fw_name.lower()), rolle)
+        slugs.setdefault(dom, []).append((slugify(fw_name), rolle))
+    for liste in slugs.values():
+        liste.sort(key=lambda x: -len(x[0]))
+    return namen, slugs
+
+
+_TABELLEN = {alt: _tabellen(alt) for alt in (False, True)}
+_ROH_NAME = ROLLEN["roh"][1].lower()
+_ROH_SLUG = slugify(ROLLEN["roh"][1])
+
+
+def _rolle_von(domain: str, name: str | None, object_id: str, alt: bool = True) -> str | None:
+    namen, slugs = _TABELLEN[alt]
+    if name:
+        rolle = namen.get((domain, name.strip().lower()))
+        if rolle:
             return rolle
-    for rolle, dom, fw_name in sorted(_namen(alt), key=lambda r: -len(slugify(r[2]))):
-        if dom == domain and (object_id == slugify(fw_name) or object_id.endswith("_" + slugify(fw_name))):
+    for slug, rolle in slugs.get(domain, ()):
+        if object_id == slug or object_id.endswith("_" + slug):
             return rolle
     return None
+
+
+def _ist_roh(e) -> bool:
+    """Schneller Vortest für die automatische Suche: ist die Entität ein „Waage Rohwert“?"""
+    name = e.original_name or e.name
+    oid = e.entity_id.split(".", 1)[1]
+    return (bool(name) and name.strip().lower() == _ROH_NAME) or oid == _ROH_SLUG or oid.endswith("_" + _ROH_SLUG)
 
 
 def _auto_geraete(hass: HomeAssistant) -> set[str]:
     """device_ids aller Geräte mit „Waage Rohwert“"""
     return {e.device_id for e in list(er.async_get(hass).entities.values())
-            if e.device_id and e.domain == "sensor"
-            and _rolle_von("sensor", e.original_name or e.name, e.entity_id.split(".", 1)[1]) == "roh"}
+            if e.device_id and e.domain == "sensor" and _ist_roh(e)}
 
 
 def _geraetename(dev) -> str:
