@@ -15,6 +15,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+## [1.1.0] - 2026-12-29
+
 ### Hinzugefügt
 - ESPHome-Firmware der Waage unter `esphome/` (mit Schriften und Symbolen) und Gerätevorlagen je Display-Variante in
   `esphome/vorlagen/`, die sie als Remote Package aus diesem Repository laden – Update per „Install“ im ESPHome-Dashboard
@@ -55,5 +57,6 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 - Kalibrierhilfe mit Referenzgewichten (Vorschlag für Nullpunkt und Faktor, Fehler bei voller Flasche, Linearität)
 - Installation über HACS (benutzerdefiniertes Repository)
 
-[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.0.0...HEAD
+[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/weskona/propan-o-mat_ha/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/weskona/propan-o-mat_ha/releases/tag/v1.0.0
