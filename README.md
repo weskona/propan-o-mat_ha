@@ -68,7 +68,7 @@ packages:
   propan_o_mat:
     url: https://github.com/weskona/propan-o-mat_ha
     ref: main                    # fester Stand: Release-Tag, z. B. v1.1.0
-    refresh: 1d
+    refresh: 0s                  # bei jedem Kompilieren neuesten Stand holen
     files:
       - esphome/gasflaschenwaage.yaml
 ```
@@ -76,7 +76,7 @@ packages:
 1. Passende Vorlage in den ESPHome-Konfigurationsordner legen, `secrets.yaml` mit `wifi_ssid` / `wifi_password` anlegen.
 2. Erstes Flashen per USB, danach OTA.
 3. **Update:** In HA „Waage wach halten“ einschalten, im ESPHome-Dashboard **Install → Wirelessly** – ESPHome holt den neuesten
-   Stand selbst (höchstens einmal am Tag, sofort mit „Clean Build Files“). Einstellungen und Kalibrierung bleiben erhalten.
+   Stand bei jedem Kompilieren selbst (`refresh: 0s`; „Clean Build Files“ leert diesen Cache nicht). Einstellungen und Kalibrierung bleiben erhalten.
 
 | Vorlage | Display |
 |---|---|

@@ -13,7 +13,7 @@ packages:
   propan_o_mat:                  # Firmware direkt aus GitHub, wird beim Kompilieren aktualisiert
     url: https://github.com/weskona/propan-o-mat_ha
     ref: main                    # fester Stand statt neuester: Release-Tag, z. B. v1.1.0
-    refresh: 1d                  # so oft schaut ESPHome nach einem neuen Stand (0s = bei jedem Kompilieren)
+    refresh: 0s                  # bei jedem Kompilieren den neuesten Stand holen („Clean Build Files“ leert diesen Cache nicht)
     files:
       - esphome/gasflaschenwaage.yaml
       # - esphome/feste_ip.yaml    # feste IP (optional): einkommentieren und die vier Werte unter substitutions setzen

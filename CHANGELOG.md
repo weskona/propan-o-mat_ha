@@ -24,6 +24,7 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
   `sensor.<gerät>_batterie…`); die Integration erkennt alte und neue Namen
 
 ### Behoben
+- Vorlagen holen die Firmware bei jedem Kompilieren neu (`refresh: 0s`); mit `1d` blieb ESPHome bis zu einen Tag beim alten Stand
 - Firmware: ohne Akku (USB-Betrieb) zeigt „Akku“ 100 % statt „unbekannt“, damit Akku-Warnungen in HA nicht anschlagen; neuer
   Sensor „USB-Betrieb“, das Panel zeigt dann „USB“
 
