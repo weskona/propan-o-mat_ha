@@ -341,7 +341,7 @@ class PropanOMatPanel extends HTMLElement {
     const bar = sr.getElementById("l-bar");
     if (bar) { bar.style.width = `${Math.max(0, Math.min(100, pct ?? 0))}%`; bar.className = (pct ?? 100) < 20 ? "low" : ""; }
     setze("l-brutto", brutto === null ? "–" : `${num(brutto, 2)} kg`);
-    setze("l-akku", this._wert("akku") === null ? (this._wert("akku_v") === null ? "USB" : `${num(this._wert("akku_v"), 2)} V`) : `${num(this._wert("akku"), 0)} %`);
+    setze("l-akku", this._st("usb")?.state === "on" ? "USB" : this._wert("akku") === null ? (this._wert("akku_v") === null ? "USB" : `${num(this._wert("akku_v"), 2)} V`) : `${num(this._wert("akku"), 0)} %`);
     setze("l-wlan", this._wert("wlan") === null ? "–" : `${num(this._wert("wlan"), 0)} dBm`);
     setze("l-zuletzt", seit(this._st("zuletzt")?.state));
     setze("l-verbrauch", this._wert("verbrauch") === null ? "–" : `${num(this._wert("verbrauch"), 2)}<small>kg/Tag</small>`);

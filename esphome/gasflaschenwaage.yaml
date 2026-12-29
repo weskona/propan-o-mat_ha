@@ -212,6 +212,11 @@ binary_sensor:
       allow_other_uses: true
   - platform: status                 # in HA: verbunden = wach, getrennt = schläft
     name: "Online"
+  - platform: template               # an = kein Akku erkannt, Versorgung nur über USB („Akku“ zeigt dann 100 %)
+    id: usb_betrieb
+    name: "USB-Betrieb"
+    device_class: plug
+    lambda: return !id(akku_da);
   - platform: gpio                   # WAKE-Taster im wachen Zustand: neue Messung + Display neu zeichnen
     id: wake_taster
     name: "WAKE-Taster"
@@ -481,8 +486,11 @@ sensor:
     accuracy_decimals: 0
     update_interval: never
     lambda: |-
+      // Ohne Akku (USB-Betrieb, Erkennung im Messzyklus) 100 % statt „unbekannt“ – sonst melden Akku-Warnungen in HA
+      // (Blueprints, die alle Sensoren mit device_class battery prüfen) einen leeren Akku. Ob USB: „USB-Betrieb“.
+      if (!id(akku_da)) return 100;
       float v = id(akku_v).state;
-      if (!id(akku_da) || isnan(v)) return NAN;              // kein Akku → USB-Betrieb (Erkennung im Messzyklus)
+      if (isnan(v)) return NAN;
       static const float tab[][2] = {{3.30,0},{3.50,8},{3.65,20},{3.72,35},{3.80,50},
                                      {3.88,62},{3.97,75},{4.06,88},{4.15,100}};
       if (v <= tab[0][0]) return 0;
@@ -678,7 +686,7 @@ script:
           else:
             - if:                          # ohne Akku (nur USB, z. B. Inbetriebnahme): wach bleiben, damit die
                 condition:                 # Waage in HA hinzugefügt, kalibriert und per OTA geflasht werden kann
-                  lambda: return isnan(id(akku_pct).state);
+                  lambda: return !id(akku_da);
                 then:
                   - logger.log: "USB-Betrieb ohne Akku – kein Tiefschlaf"
                   - deep_sleep.prevent: sleeper
@@ -699,7 +707,7 @@ script:
           else:
             - if:
                 condition:
-                  lambda: return !isnan(id(akku_pct).state) && id(akku_pct).state < 3;
+                  lambda: return id(akku_da) && !isnan(id(akku_pct).state) && id(akku_pct).state < 3;
                 then:
                   - deep_sleep.enter:
                       id: sleeper
@@ -851,7 +859,7 @@ display:
       it.line(x0, 110, 292, 110, S);
       // Akku-Symbol, ohne Akku (USB-Betrieb) ein Stecker
       float ap = id(akku_pct).state;
-      if (isnan(ap)) {
+      if (!id(akku_da) || isnan(ap)) {
         it.filled_rectangle(x0, 118, 8, 2, S);           // Kabel
         it.filled_rectangle(x0 + 8, 115, 8, 9, S);       // Steckerkörper
         it.filled_rectangle(x0 + 16, 116, 6, 2, S);      // Kontakte
@@ -870,7 +878,7 @@ display:
       it.image(195, 113, id(ha_api).is_connected() ? id(img_ha) : id(img_ha_aus));
       // „WACH“: Waage bleibt wach (Schalter „wach halten“ oder USB-Betrieb ohne Akku) – das E-Paper behält das Bild,
       // ohne Markierung schläft die Waage bzw. misst nur kurz
-      if (id(wach_bleiben).state || id(wartung) || isnan(id(akku_pct).state)) {
+      if (id(wach_bleiben).state || id(wartung) || !id(akku_da)) {
         it.filled_rectangle(244, 62, 48, 17, S);
         it.print(268, 63, id(f_klein), W, TextAlign::TOP_CENTER, "WACH");
       }

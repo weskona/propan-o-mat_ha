@@ -19,6 +19,10 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 - ESPHome-Firmware der Waage unter `esphome/` (mit Schriften und Symbolen) und Gerätevorlagen je Display-Variante in
   `esphome/vorlagen/`, die sie als Remote Package aus diesem Repository laden – Update per „Install“ im ESPHome-Dashboard
 
+### Behoben
+- Firmware: ohne Akku (USB-Betrieb) zeigt „Akku“ 100 % statt „unbekannt“, damit Akku-Warnungen in HA nicht anschlagen; neuer
+  Sensor „USB-Betrieb“, das Panel zeigt dann „USB“
+
 ## [1.0.0] - 2026-12-29
 
 ### Hinzugefügt

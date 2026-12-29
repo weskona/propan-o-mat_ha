@@ -22,6 +22,7 @@ ROLLEN = {
     "reichweite": ("sensor", "Gas Reichweite"),
     "akku_v": ("sensor", "Akku Spannung"),
     "akku": ("sensor", "Akku"),
+    "usb": ("binary_sensor", "USB-Betrieb"),
     "wlan": ("sensor", "WLAN Signal"),
     "offset": ("sensor", "Kalibrierung Nullpunkt"),
     "faktor": ("sensor", "Kalibrierung Faktor"),
