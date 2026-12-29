@@ -15,6 +15,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+## [1.1.6] - 2026-12-29
+
 ### Behoben
 - Geräteliste in den Einstellungen brauchte auf manchen Systemen fast 3 s Rechenzeit in HA (bei nur wenigen
   ESPHome-Geräten). Jetzt nur noch über die Indizes von HA (Geräte je ESPHome-Eintrag, Sensoren „…_waage_rohwert“) statt
@@ -106,7 +108,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 - Kalibrierhilfe mit Referenzgewichten (Vorschlag für Nullpunkt und Faktor, Fehler bei voller Flasche, Linearität)
 - Installation über HACS (benutzerdefiniertes Repository)
 
-[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.5...HEAD
+[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.6...HEAD
+[1.1.6]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.5...v1.1.6
 [1.1.5]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.2...v1.1.3
