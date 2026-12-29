@@ -22,8 +22,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
   Auswertung per Knopf in die Firmware schreiben; schläft die Waage, beim nächsten Aufwachen. Ereignis „Korrektur“ im Protokoll
 - Auswertung: Einschwingkurve über die Zeit seit dem Wecken (neuer Firmware-Sensor „Zeit seit Wecken“) mit angepasster
   Exponentialkurve (Größe, Zeitkonstante); Vorschlag für Temperaturkoeffizient und Bezugstemperatur
-- Firmware: Einstellungen Einschwingkorrektur, Einschwingzeitkonstante, Temperaturkoeffizient, Bezugstemperatur; Temperatur aus
-  HA (`temperatur_sensor` in der Gerätedatei, ohne HA bis 3 h die letzte); Diagnose „Zeit seit Wecken“, „Korrektur“,
+- Firmware: Einstellungen Einschwingkorrektur, Einschwingzeitkonstante, Temperaturkoeffizient, Bezugstemperatur; die Temperatur
+  des im Panel gewählten Sensors schreibt die Integration beim Aufwachen in „Temperatur Aufstellort“ (ohne neue bis 3 h die letzte); Diagnose „Zeit seit Wecken“, „Korrektur“,
   „Temperatur Ausgleich“; Webseite der Waage (`http://<IP>/`) zur Bedienung ohne Home Assistant
 - Panel: Reiter **Einstellungen** (Zahnrad) mit Auswahl der Waagen – automatisch alle Geräte mit „Waage Rohwert“, oder von Hand
   beliebige ESPHome-Geräte dazunehmen bzw. ausblenden; der Temperatursensor ist von Protokoll dorthin umgezogen

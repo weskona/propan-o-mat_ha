@@ -3,7 +3,6 @@
 substitutions:
   wifi_ssid: !secret wifi_ssid
   wifi_password: !secret wifi_password
-  # temperatur_sensor: sensor.aussentemperatur   # Temperaturausgleich: Temperatursensor am Aufstellort in HA (optional)
   # feste_ip: 192.168.60.50       # nur mit esphome/feste_ip.yaml (unten), sonst DHCP
   # gateway: 192.168.60.1
   # subnetz: 255.255.255.0

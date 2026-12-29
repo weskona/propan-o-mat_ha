@@ -102,11 +102,11 @@ class Verwaltung:
         self._tracker = []
 
     @callback
-    def aktualisieren(self) -> None:
+    def aktualisieren(self, erzwingen: bool = False) -> None:
         """Waagen neu suchen und Protokoll-Tracker neu setzen"""
         neu = {w.schluessel: w for w in finde_waagen(self.hass, self.einstellungen.get("auswahl"))}
-        if {k: (w.name, w.entitaeten) for k, w in neu.items()} == {k: (w.name, w.entitaeten) for k, w in self.waagen.items()} \
-                and getattr(self, "_tracker", None):
+        if not erzwingen and getattr(self, "_tracker", None) and \
+                {k: (w.name, w.entitaeten) for k, w in neu.items()} == {k: (w.name, w.entitaeten) for k, w in self.waagen.items()}:
             return
         self.waagen = neu
         self._tracker_ab()
@@ -120,10 +120,13 @@ class Verwaltung:
                     datei, i = f"{basis}_{i}.csv", i + 1
                 g["datei"] = datei
                 self.store.async_delay_save(lambda: self.einstellungen, 1)
-            beobachten = [w.entitaeten[r] for r in ("roh", "online") if r in w.entitaeten]
+            beobachten = [w.entitaeten[r] for r in ("roh", "online", "temp_in") if r in w.entitaeten]
             if beobachten:
                 self._tracker.append(async_track_state_change_event(
                     self.hass, beobachten, partial(self._zustand, w.schluessel)))
+            if g.get("temp_entity") and "temp_in" in w.entitaeten:      # Temperatur laufend nachführen, solange die Waage wach ist
+                self._tracker.append(async_track_state_change_event(
+                    self.hass, [g["temp_entity"]], partial(self._temp_geaendert, w.schluessel)))
         _LOGGER.debug("PROPAN-O-MAT: %d Waage(n): %s", len(neu), ", ".join(w.name for w in neu.values()))
 
     def pfad(self, schluessel: str) -> str:
@@ -138,6 +141,11 @@ class Verwaltung:
         if not w or neu is None:
             return
         eid = event.data["entity_id"]
+        if eid == w.entitaeten.get("temp_in"):
+            # Einstellung der Waage wird verfügbar = Waage ist aufgewacht: gleich die Temperatur hineinschreiben
+            if neu.state != "unavailable" and (alt is None or alt.state == "unavailable"):
+                self.temp_schreiben(schluessel)
+            return
         if eid == w.entitaeten.get("online"):
             if neu.state in ("on", "off") and (alt is None or alt.state != neu.state):
                 self._schreiben(schluessel, {"ts": neu.last_changed.timestamp(), "typ": "wach" if neu.state == "on" else "schlaf"})
@@ -198,6 +206,35 @@ class Verwaltung:
         text = ", ".join(f"{r}={x:g}" for r, x in werte.items())
         await self.async_ereignis(schluessel, {"typ": "korrektur", "notiz": (notiz + ": " if notiz else "") + text})
         return await self.async_korrektur_anwenden(schluessel)
+
+    # -------------------------------------------------------------- Temperatur für den Ausgleich in der Waage
+    @callback
+    def _temp_geaendert(self, schluessel: str, _event: Event) -> None:
+        self.temp_schreiben(schluessel)
+
+    @callback
+    def temp_schreiben(self, schluessel: str) -> None:
+        """Temperatur des im Panel gewählten Sensors in „Temperatur Aufstellort“ der Waage schreiben (nur wenn sie wach ist)"""
+        w = self.waagen.get(schluessel)
+        quelle = self.einstellungen["geraete"].get(schluessel, {}).get("temp_entity")
+        ziel = w.entitaeten.get("temp_in") if w else None
+        if not quelle or not ziel:
+            return
+        temp, st = _zahl(self.hass.states.get(quelle)), self.hass.states.get(ziel)
+        if temp is None or st is None or st.state == "unavailable":
+            return
+        temp = round(min(80.0, max(-50.0, temp)), 1)
+        jetzt = _zahl(st)
+        if jetzt is not None and abs(jetzt - temp) < 0.05:
+            return
+
+        async def _schreiben() -> None:
+            try:
+                await self.hass.services.async_call("number", "set_value", {"entity_id": ziel, "value": temp}, blocking=True)
+            except Exception as err:                      # noqa: BLE001 – Waage kann mitten im Schreiben einschlafen
+                _LOGGER.debug("PROPAN-O-MAT: Temperatur nicht geschrieben: %s", err)
+
+        self.hass.async_create_task(_schreiben())
 
     @callback
     def _korrektur_spaeter(self, schluessel: str, _now) -> None:

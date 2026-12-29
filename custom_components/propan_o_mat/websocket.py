@@ -149,6 +149,8 @@ async def ws_einstellungen(hass: HomeAssistant, connection, msg: dict[str, Any])
             return
         g["temp_entity"] = eid
     await v.store.async_save(v.einstellungen)
+    v.aktualisieren(erzwingen=True)          # Tracker auf den neuen Sensor setzen
+    v.temp_schreiben(msg["geraet"])
     connection.send_result(msg["id"], g)
 
 

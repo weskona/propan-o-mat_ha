@@ -526,8 +526,8 @@ def empfehlungen(e):
     if temp and temp.get("steigung") is not None and abs(temp.get("r") or 0) > 0.5 and abs(temp["effekt_kg"]) > 0.05:
         tipp("warnung", "Temperatureinfluss",
              f"{temp['steigung'] * 1000:+.1f} g je °C (r = {temp['r']}), über {temp['spanne']} °C also {temp['effekt_kg'] * 1000:+.0f} g. "
-             "Die Waage kann das ausgleichen: im Panel unter Analyse → Einflüsse „In die Waage übernehmen“. Dafür muss der "
-             "Temperatursensor auch in der Gerätedatei stehen (substitutions: temperatur_sensor).")
+             "Die Waage kann das ausgleichen: im Panel unter Analyse → Einflüsse „In die Waage übernehmen“. Die Temperatur "
+             "schreibt die Integration beim Aufwachen selbst in die Waage (Sensor unter Einstellungen).")
     akku = e.get("einfluss_akku")
     if akku and akku.get("steigung") is not None and abs(akku.get("r") or 0) > 0.5 and abs(akku["effekt_kg"]) > 0.05:
         tipp("warnung", "Einfluss der Akkuspannung",

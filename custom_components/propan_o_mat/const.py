@@ -33,6 +33,7 @@ ROLLEN = {
     "t_wach": ("sensor", "Zeit seit Wecken"),
     "korrektur": ("sensor", "Korrektur"),
     "temp_fw": ("sensor", "Temperatur Ausgleich"),
+    "temp_in": ("number", "Temperatur Aufstellort"),     # schreibt die Integration beim Aufwachen (Sensor aus dem Panel)
     "zuletzt": ("sensor", "Zuletzt gemeldet"),
     "online": ("binary_sensor", "Online"),
     "leer": ("number", "Flasche Leergewicht"),

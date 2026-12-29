@@ -556,9 +556,9 @@ class PropanOMatPanel extends HTMLElement {
               + (this._wert("temp_fw") === null ? ` · <span class="c-orange">Waage bekommt keine Temperatur</span>` : ` · jetzt ${num(this._wert("temp_fw"), 1)} °C`),
             d.einfluss_temperatur?.vorschlag ? `${num(d.einfluss_temperatur.vorschlag.temp_k, 1)} g/K · Bezug ${num(d.einfluss_temperatur.vorschlag.temp_ref, 1)} °C` : "",
             d.einfluss_temperatur?.vorschlag || null, "Temperaturausgleich")}
-          <p class="note">Die Waage holt die Temperatur selbst aus HA: in der Gerätedatei unter <code>substitutions</code>
-            <code>temperatur_sensor: ${esc(this._geraet.temp_entity || "sensor.…")}</code> eintragen und neu aufspielen. Ohne HA misst sie bis 3 h mit der
-            zuletzt empfangenen Temperatur, danach ohne Ausgleich.</p>
+          <p class="note">${this._geraet.temp_entity ? "" : `<span class="c-orange">Erst unter <b>Einstellungen</b> (Zahnrad) einen Temperatursensor wählen.</span> `}
+            Die Integration schreibt die Temperatur des gewählten Sensors bei jedem Aufwachen in die Waage („Temperatur Aufstellort“).
+            Bekommt sie keine neue, rechnet die Waage bis 3 h mit der zuletzt empfangenen, danach ohne Ausgleich.</p>
         </div>
         <div class="panel">
           <div class="hd"><div class="ttl">Alle Empfehlungen</div></div>
@@ -709,7 +709,8 @@ class PropanOMatPanel extends HTMLElement {
           <div class="fld"><label for="temp">Temperatursensor am Aufstellort</label>
             <select class="in" id="temp"><option value="">– keiner –</option>${temps.map((s) => `<option value="${esc(s.entity_id)}" ${s.entity_id === this._geraet.temp_entity ? "selected" : ""}>${esc(s.attributes.friendly_name || s.entity_id)}</option>`).join("")}</select></div>
           <p class="note">Wird mit jedem Messwert gespeichert. Daraus berechnet die Analyse, wie stark die Temperatur das Gewicht verschiebt.
-            Für den Temperaturausgleich in der Waage denselben Sensor in der Gerätedatei eintragen: <code>temperatur_sensor: ${esc(this._geraet.temp_entity || "sensor.…")}</code>.</p>
+            Die Integration schreibt den Wert außerdem bei jedem Aufwachen in die Waage – für den Temperaturausgleich direkt im Gerät
+            ${this._geraet.entitaeten.temp_in ? "" : `<span class="c-orange">(braucht die aktuelle Firmware mit „Temperatur Aufstellort“)</span>`}.</p>
         </div>
       </div>
     </div>`;

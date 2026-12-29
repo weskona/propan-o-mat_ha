@@ -92,8 +92,8 @@ packages:
 ## Für eine gute Auswertung
 
 - Ein paar Mal „Waage wach halten“ für 2–3 Minuten einschalten, am besten nach längerem Schlaf – daraus entsteht die Einschwingkurve.
-- Unter *Einstellungen* (Zahnrad im Panel) einen Temperatursensor am Aufstellort wählen – und denselben Sensor in der Gerätedatei der
-  Waage eintragen (`substitutions: temperatur_sensor: sensor.…`), damit die Waage den Temperaturausgleich selbst rechnen kann.
+- Unter *Einstellungen* (Zahnrad im Panel) einen Temperatursensor am Aufstellort wählen. Die Integration schreibt
+  seinen Wert bei jedem Aufwachen in die Waage, die damit den Temperaturausgleich selbst rechnet.
 - Mit 2–3 bekannten Gewichten (0 kg und 5–15 kg) Referenzen erfassen.
 - Änderungen an der Waage als Notiz eintragen (z. B. „Platte nachgezogen“) – sie erscheinen als Markierung im Verlauf.
 

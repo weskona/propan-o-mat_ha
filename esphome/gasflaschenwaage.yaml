@@ -15,9 +15,6 @@ substitutions:
   name: gasflaschenwaage
   friendly: PROPAN-O-MAT
   sleep_normal: 30min            # Messintervall
-  # Temperatursensor am Aufstellort in Home Assistant (für den Temperaturausgleich, optional). Ohne HA oder ohne diesen
-  # Sensor misst die Waage ohne Temperaturausgleich; Einschwing- und Kalibrierkorrektur wirken immer.
-  temperatur_sensor: sensor.gasflaschenwaage_temperatur
   sleep_akku_leer: 6h
   log_level: INFO
   epd_model: 2.90inv2-r2         # Display-Variante, wird von gasflaschenwaage-*.yaml überschrieben
@@ -245,8 +242,9 @@ number:
     initial_value: 10
     on_value:
       - component.update: gewicht_roh
-  # Temperatur: abgezogen wird Temperaturkoeffizient × (Temperatur − Bezugstemperatur). Temperatur aus HA
-  # (${temperatur_sensor}); ohne HA/WLAN gilt bis 3 h lang die zuletzt empfangene, danach kein Ausgleich.
+  # Temperatur: abgezogen wird Temperaturkoeffizient × (Temperatur − Bezugstemperatur). Die Temperatur schreibt die
+  # Integration PROPAN-O-MAT bei jedem Aufwachen in „Temperatur Aufstellort“ (Sensor im Panel unter Einstellungen gewählt);
+  # ohne neue Temperatur gilt bis 3 h lang die zuletzt empfangene, danach kein Ausgleich.
   - platform: template
     name: "Temperaturkoeffizient"
     id: temp_k
@@ -276,6 +274,22 @@ number:
     restore_value: true
     initial_value: 15
     on_value:
+      - component.update: gewicht_roh
+  - platform: template
+    name: "Temperatur Aufstellort"       # schreibt die Integration beim Aufwachen; nicht gespeichert (nur für diese Messung)
+    id: temp_aufstellort
+    icon: mdi:home-thermometer-outline
+    entity_category: config
+    mode: box
+    min_value: -50
+    max_value: 80
+    step: 0.1
+    unit_of_measurement: °C
+    lambda: return id(temp_neu);
+    update_interval: never
+    set_action:
+      - lambda: id(temp_neu) = x;
+      - component.update: temp_aufstellort
       - component.update: gewicht_roh
 
 # ---------------------------------------------------------------- Knöpfe (nur bei wacher Waage wirksam)
@@ -467,6 +481,10 @@ globals:
     type: float
     restore_value: false
     initial_value: "0"
+  - id: temp_neu               # in dieser Wachphase empfangene Temperatur (NAN = noch keine)
+    type: float
+    restore_value: false
+    initial_value: "NAN"
   - id: temp_genutzt           # Temperatur der letzten Gewichtsberechnung (NAN = keine)
     type: float
     restore_value: false
@@ -532,13 +550,6 @@ sensor:
     update_interval: never
     lambda: return id(roh_zeit_ms) / 1000.0f - 1.2f;   // Mitte des Medianfensters (7 × 0,4 s)
 
-  - platform: homeassistant            # Temperatur am Aufstellort (optional, siehe substitutions)
-    id: temp_ha
-    entity_id: ${temperatur_sensor}
-    internal: true
-    on_value:
-      - component.update: gewicht_roh
-
   - platform: template
     id: gewicht_roh
     name: "Gasflasche Gewicht brutto"
@@ -557,10 +568,10 @@ sensor:
       float t = id(roh_zeit_ms) / 1000.0f - 1.2f;
       float a = id(ein_korr).state, tau = id(ein_tau).state;
       if (!isnan(a) && a != 0 && !isnan(tau) && tau > 0 && t >= 0) korr += a / 1000.0f * expf(-t / tau);
-      // Temperatur: aktuelle aus HA, sonst bis 3 h die zuletzt empfangene (im RTC-Speicher, übersteht den Tiefschlaf)
+      // Temperatur: in dieser Wachphase empfangene, sonst bis 3 h die zuletzt empfangene (RTC-Speicher, übersteht den Tiefschlaf)
       static RTC_DATA_ATTR float t_letzt = NAN;
       static RTC_DATA_ATTR uint32_t t_letzt_zeit = 0;
-      float temp = id(temp_ha).state;
+      float temp = id(temp_neu);
       auto jetzt = id(uhr).now();
       if (!isnan(temp)) {
         t_letzt = temp;
@@ -830,10 +841,10 @@ script:
                 condition:
                   api.connected:
                 timeout: 6s
-            - wait_until:
+            - wait_until:              # Temperatur von der Integration – nur warten, wenn der Ausgleich an ist
                 condition:
-                  lambda: return !isnan(id(temp_ha).state);
-                timeout: 2s
+                  lambda: return isnan(id(temp_k).state) || id(temp_k).state == 0 || !isnan(id(temp_neu));
+                timeout: 3s
       - component.update: gewicht_roh
       - lambda: |-
           // Verbrauch: höchstens alle 6 h neu rechnen (schont den Flash), Flaschenwechsel erkennen
