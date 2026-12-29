@@ -498,8 +498,9 @@ def empfehlungen(e):
                 txt += (f" Die Waage kann das selbst ausgleichen: Einschwingkorrektur {v['ein_korr']:+d} g mit Zeitkonstante "
                         f"{v['ein_tau']:g} s – im Panel unter Analyse → Einschwingen „In die Waage übernehmen“.")
             elif not ein.get("mit_wachzeit"):
-                txt += (" Für einen Korrekturvorschlag braucht es die neue Firmware (Sensor „Zeit seit Wecken“) und ein paar "
-                        "Wachphasen von 2–3 Minuten.")
+                txt += (" Für einen Korrekturvorschlag braucht es Wachphasen mit „Zeit seit Wecken“ (aktuelle Firmware): "
+                        "2–3× „Waage wach halten“ für 2–3 min, am besten nach längerem Schlaf. Im USB-Betrieb ohne Akku "
+                        "schläft die Waage nicht – dann gibt es kein Einschwingen nach dem Aufwachen.")
             tipp("warnung", "Einschwingen nach dem Aufwachen", txt)
         else:
             tipp("ok", "Kein Einschwingen nötig",

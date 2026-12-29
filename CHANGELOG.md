@@ -15,6 +15,13 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Geändert
+- Panel öffnet schneller: zeigt sofort den zuletzt geladenen Stand (im Browser gespeichert) und holt die frischen Daten im
+  Hintergrund; HA liefert eine unveränderte Auswertung aus dem Zwischenspeicher, statt das Protokoll neu zu lesen
+- Reiter Einstellungen zeigt die Ladezeiten (erste Anzeige, Waagen, Auswertung, davon Zeit in HA) für die Fehlersuche
+- Einschwingkorrektur: Hinweis, warum es noch keinen Vorschlag gibt, passt jetzt zur Lage (alte Firmware, USB-Betrieb ohne
+  Schlaf, noch zu wenige Wachphasen) statt immer „braucht die neue Firmware“
+
 ## [1.1.1] - 2026-12-29
 
 ### Behoben

@@ -11,7 +11,6 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
-from .analyse import auswerten
 from .const import DOMAIN, KORREKTUREN, VERSION, WACH_ENTITY
 from .geraete import kandidaten
 
@@ -77,14 +76,12 @@ async def ws_auswertung(hass: HomeAssistant, connection, msg: dict[str, Any]) ->
     if v is None:
         return
     w = v.waagen[msg["geraet"]]
-    zeilen = await v.async_lesen(w.schluessel, msg["tage"])
     offset = _zahl(hass, w.entitaeten.get("offset"))
     faktor = _zahl(hass, w.entitaeten.get("faktor"))
     leer = _zahl(hass, w.entitaeten.get("leer"))
     utc_offset = dt_util.now().utcoffset()
-    erg = await hass.async_add_executor_job(
-        lambda: auswerten(zeilen, offset=offset, faktor=faktor, leergewicht=leer,
-                          utc_offset_s=utc_offset.total_seconds() if utc_offset else 0))
+    erg = await v.async_auswerten(w.schluessel, msg["tage"], offset=offset, faktor=faktor, leergewicht=leer,
+                                  utc_offset_s=utc_offset.total_seconds() if utc_offset else 0)
     erg["datei"] = v.einstellungen["geraete"].get(w.schluessel, {}).get("datei")
     connection.send_result(msg["id"], erg)
 

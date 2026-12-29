@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from bisect import bisect_right
 from functools import partial
 from collections import deque
@@ -28,6 +29,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from . import protokoll
+from .analyse import auswerten
 from .const import CONF_AUFBEWAHRUNG, DOMAIN, KORREKTUREN, PROTOKOLL_WERTE, STANDARD_AUFBEWAHRUNG
 from .geraete import Waage, finde_waagen
 
@@ -58,6 +60,7 @@ class Verwaltung:
         self._abmelden: list = []
         self._ausstehend: dict[str, object] = {}
         self._sperren: dict[str, asyncio.Lock] = {}
+        self._cache: dict[str, tuple] = {}             # letzte Auswertung je Waage
         self._start_ab = None
         self._tracker: list = []
         self.letzte_roh: dict[str, deque] = {}          # für „Referenz erfassen“: (ts, roh) der letzten Werte
@@ -196,6 +199,39 @@ class Verwaltung:
         sperre = self._sperren.setdefault(schluessel, asyncio.Lock())
         async with sperre:
             return await self.hass.async_add_executor_job(protokoll.lese_csv, self.pfad(schluessel), seit)
+
+    async def async_auswerten(self, schluessel: str, tage: float, **kw) -> dict:
+        """Auswertung mit Zwischenspeicher: unverändertes Protokoll (Größe, Zeitstempel) und gleiche Parameter → letztes Ergebnis.
+        Höchstens 5 min alt, weil der Zeitraum mitwandert."""
+        pfad = self.pfad(schluessel)
+        schluessel_cache = (schluessel, tage, tuple(sorted(kw.items())))
+        alt = self._cache.get(schluessel)
+
+        def _rechnen():
+            start = time.monotonic()
+            try:
+                st = os.stat(pfad)
+                stand = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                stand = None
+            if alt and alt[0] == schluessel_cache and alt[1] == stand and time.time() - alt[2] < 300:
+                return alt, True, time.monotonic() - start
+            zeilen = protokoll.lese_csv(pfad, time.time() - tage * 86400 if tage else None)
+            t_lesen = time.monotonic() - start
+            erg = auswerten(zeilen, **kw)
+            erg["dauer_lesen_s"] = round(t_lesen, 2)
+            return (schluessel_cache, stand, time.time(), erg), False, time.monotonic() - start
+
+        sperre = self._sperren.setdefault(schluessel, asyncio.Lock())
+        async with sperre:
+            eintrag, aus_cache, dauer = await self.hass.async_add_executor_job(_rechnen)
+        self._cache[schluessel] = eintrag
+        erg = dict(eintrag[3])
+        erg["aus_cache"] = aus_cache
+        erg["dauer_s"] = round(dauer, 2)
+        if not aus_cache:
+            _LOGGER.debug("PROPAN-O-MAT: Auswertung %s (%g Tage) in %.2f s", schluessel, tage, dauer)
+        return erg
 
     # -------------------------------------------------------------- Korrekturen in die Waage schreiben
     async def async_korrektur(self, schluessel: str, werte: dict[str, float], notiz: str | None = None) -> dict:

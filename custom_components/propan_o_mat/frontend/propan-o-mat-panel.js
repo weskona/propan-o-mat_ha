@@ -248,9 +248,32 @@ class PropanOMatPanel extends HTMLElement {
   set panel(_v) { /* nicht gebraucht */ }
 
   async _start() {
+    this._zeiten = { start: performance.now() };
     schriftLaden();
     this._geruest();
+    this._ausSpeicher();                 // zuletzt geladene Daten sofort zeigen, frische kommen im Hintergrund
     await this._geraeteLaden();
+  }
+
+  /* Letzten Stand im Browser merken (localStorage), damit das Panel beim Öffnen sofort etwas zeigt */
+  _ausSpeicher() {
+    try {
+      const c = JSON.parse(localStorage.getItem("propan_o_mat_cache") || "null");
+      if (!c || c.version !== PANEL_VERSION || !c.geraete?.length) return;
+      this._geraete = c.geraete; this._wach = c.wach; this._kand = c.kand;
+      this._geraet = this._geraete.find((d) => d.id === c.geraet) || this._geraete[0];
+      if (c.daten && c.geraet === this._geraet.id && c.tage === this._tage) this._daten = c.daten;
+      this._ausCache = true;
+      this._render();
+      this._zeiten.anzeige = performance.now() - this._zeiten.start;
+    } catch (e) { /* egal */ }
+  }
+
+  _inSpeicher() {
+    try {
+      localStorage.setItem("propan_o_mat_cache", JSON.stringify({ version: PANEL_VERSION, geraete: this._geraete, wach: this._wach,
+        kand: this._kand, geraet: this._geraet?.id, tage: this._tage, daten: this._daten }));
+    } catch (e) { /* Speicher voll – egal */ }
   }
 
   async _geraeteLaden(versuch = 0) {
@@ -264,6 +287,7 @@ class PropanOMatPanel extends HTMLElement {
         ? `Home Assistant neu starten: Das Panel ist schon Version ${PANEL_VERSION}, die Integration läuft noch mit ${r.version}.` : null;
       this._fehler = this._versionFehler;
       this._kand = kand;
+      if (this._zeiten && this._zeiten.geraete === undefined) this._zeiten.geraete = performance.now() - this._zeiten.start;
       this._geraete = r.geraete;
       this._wach = r.wach_entity;
       let wahl = null;
@@ -282,8 +306,13 @@ class PropanOMatPanel extends HTMLElement {
     this._laedt = true;
     this._render();
     try {
+      const t = performance.now();
       this._daten = await this._hass.callWS({ type: "propan_o_mat/auswertung", geraet: this._geraet.id, tage: this._tage });
       this._fehler = this._versionFehler || null;
+      this._zeiten.auswertung = performance.now() - t;
+      if (this._zeiten.fertig === undefined) this._zeiten.fertig = performance.now() - this._zeiten.start;
+      if (this._zeiten.anzeige === undefined) this._zeiten.anzeige = this._zeiten.fertig;
+      this._inSpeicher();
     } catch (e) {
       this._fehler = fehlerText(e);
     }
@@ -526,8 +555,7 @@ class PropanOMatPanel extends HTMLElement {
           </div>` : ""}
           ${this._korrBox("Einschwingkorrektur",
             this._wert("ein_korr") === null ? "–" : `${num(this._wert("ein_korr"), 0)} g · Zeitkonstante ${num(this._wert("ein_tau"), 1)} s`,
-            ein?.vorschlag ? `${num(ein.vorschlag.ein_korr, 0)} g · Zeitkonstante ${num(ein.vorschlag.ein_tau, 1)} s` :
-              (ein ? "noch keiner – braucht die neue Firmware (Zeit seit Wecken) und 2–3 Wachphasen ≥ 40 s" : ""),
+            ein?.vorschlag ? `${num(ein.vorschlag.ein_korr, 0)} g · Zeitkonstante ${num(ein.vorschlag.ein_tau, 1)} s` : this._einHinweis(ein),
             ein?.vorschlag || null, "Einschwingkorrektur")}
         </div>
         <div class="panel">
@@ -718,7 +746,31 @@ class PropanOMatPanel extends HTMLElement {
           <p class="note">Wird mit jedem Messwert gespeichert. Daraus berechnet die Analyse, wie stark die Temperatur das Gewicht verschiebt.
             Die Integration schreibt den Wert außerdem bei jedem Aufwachen in die Waage – für den Temperaturausgleich direkt im Gerät${this._geraet.entitaeten.temp_in ? "" : ` <span class="c-orange">(braucht die aktuelle Firmware mit „Temperatur Aufstellort“)</span>`}.</p>
         </div>
+        ${this._diagnose()}
       </div>
+    </div>`;
+  }
+
+  /* Warum es (noch) keinen Vorschlag für die Einschwingkorrektur gibt */
+  _einHinweis(ein) {
+    if (!this._geraet.entitaeten.t_wach) return "noch keiner – braucht die aktuelle Firmware (Sensor „Zeit seit Wecken“)";
+    if (this._st("usb")?.state === "on")
+      return "keiner nötig im USB-Betrieb – ohne Akku schläft die Waage nicht, es gibt kein Einschwingen nach dem Aufwachen. Messbar erst im Akkubetrieb.";
+    const n = ein?.mit_wachzeit ?? 0;
+    return `noch keiner – „Waage wach halten“ 2–3× für 2–3 min einschalten, am besten nach längerem Schlaf (bisher ${n} passende Wachphase${n === 1 ? "" : "n"})`;
+  }
+
+  _diagnose() {
+    const z = this._zeiten || {}, d = this._daten || {};
+    const s = (ms) => (ms === undefined ? "–" : `${num(ms / 1000, 1)} s`);
+    return `<div class="panel">
+      <div class="hd"><div class="ttl">Ladezeiten</div><div class="lbl">Version ${PANEL_VERSION}</div></div>
+      <div class="tiles t3">
+        ${this._tile("Erste Anzeige", s(z.anzeige), this._ausCache ? "aus dem Speicher" : "nach dem Laden")}
+        ${this._tile("Waagen", s(z.geraete), "Liste von HA")}
+        ${this._tile("Auswertung", s(z.auswertung), d.dauer_s === undefined ? "" : `HA ${num(d.dauer_s, 1)} s${d.aus_cache ? " (zwischengespeichert)" : `, davon Lesen ${num(d.dauer_lesen_s, 1)} s`}`)}
+      </div>
+      <p class="note">Zeiten seit dem Öffnen des Panels. Ist „Auswertung“ viel größer als die Zeit in HA, liegt es an der Verbindung.</p>
     </div>`;
   }
 
@@ -854,6 +906,7 @@ class PropanOMatPanel extends HTMLElement {
     const t = e.target;
     if (t.id === "geraet") {
       this._geraet = this._geraete.find((d) => d.id === t.value) || this._geraete[0];
+      this._daten = null;
       try { localStorage.setItem("propan_o_mat_geraet", this._geraet.id); } catch (x) { /* egal */ }
       await this._auswerten();
     } else if (t.id === "temp") {
