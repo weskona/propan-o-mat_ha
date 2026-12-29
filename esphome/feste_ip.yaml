@@ -1,0 +1,20 @@
+# PROPAN-O-MAT – optionale feste IP-Adresse (statt DHCP)
+# Einbinden in der Gerätedatei (z. B. gasflaschenwaage-v2.yaml), Werte an das eigene Netz anpassen:
+#
+#   substitutions:
+#     feste_ip: 192.168.60.50       # Adresse außerhalb des DHCP-Bereichs des Routers wählen
+#     gateway: 192.168.60.1
+#     subnetz: 255.255.255.0
+#     dns: 192.168.60.1
+#   packages:
+#     feste_ip: !include feste_ip.yaml
+#
+# Vorteil: Die Waage spart nach jedem Aufwachen die DHCP-Anfrage (ca. 0,5–2 s schneller online, etwas weniger Strom)
+# und ist für OTA und HA immer unter derselben Adresse erreichbar.
+wifi:
+  manual_ip:
+    static_ip: ${feste_ip}
+    gateway: ${gateway}
+    subnet: ${subnetz}
+    dns1: ${dns}
+  use_address: ${feste_ip}       # OTA und Logs direkt über die IP, ohne mDNS

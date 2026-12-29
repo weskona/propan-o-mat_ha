@@ -15,6 +15,10 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Hinzugefügt
+- ESPHome-Firmware der Waage unter `esphome/` (mit Schriften und Symbolen) und Gerätevorlagen je Display-Variante in
+  `esphome/vorlagen/`, die sie als Remote Package aus diesem Repository laden – Update per „Install“ im ESPHome-Dashboard
+
 ## [1.0.0] - 2026-12-29
 
 ### Hinzugefügt

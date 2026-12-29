@@ -1,0 +1,46 @@
+# PROPAN-O-MAT – Testaufbau ohne Hauptplatine: ESP32-DevKitC (ESP32-WROOM-32/32U) + Waveshare 2.9" V2 auf dem Steckbrett
+# Gleiche Firmware wie auf der Hauptplatine, nur Chip und Pins angepasst. Verdrahtung siehe README.md, Abschnitt „Testaufbau“.
+# In das ESPHome-Add-on kopieren (secrets.yaml mit wifi_ssid/wifi_password), dann „Install“. (DevKit per USB, beim ersten Mal ggf. BOOT gedrückt halten)
+substitutions:
+  wifi_ssid: !secret wifi_ssid
+  wifi_password: !secret wifi_password
+  # feste_ip: 192.168.60.50       # nur mit esphome/feste_ip.yaml (unten), sonst DHCP
+  # gateway: 192.168.60.1
+  # subnetz: 255.255.255.0
+  # dns: 192.168.60.1
+  name: gasflaschenwaage-test
+  friendly: PROPAN-O-MAT Test
+  epd_model: 2.90inv2-r2        # Bildfehler: 2.90inv2 probieren (wie gasflaschenwaage-v2-alt.yaml)
+  sleep_normal: 2min            # beim Testen öfter aufwachen (EN-Taste weckt sofort)
+  board: esp32dev
+  log_uart: UART0               # Logs über den USB-Anschluss des DevKits
+  pin_wake: GPIO33              # nur Platzhalter, Weck-Pin ist unten abgeschaltet
+  pin_epd_power: GPIO25         # frei: auf dem Steckbrett hängt VCC des Displays direkt an 3V3
+  pin_hx_dout: GPIO19           # HX711 optional – ohne zeigt das Display „?“
+  hx_sck: "21"
+  pin_akku: GPIO34              # ADC1; ohne Teiler/Akku gilt „USB-Betrieb“
+  pin_spi_clk: GPIO18           # VSPI
+  pin_spi_mosi: GPIO23
+  pin_epd_cs: GPIO26
+  pin_epd_dc: GPIO17
+  pin_epd_rst: GPIO16
+  pin_epd_busy: GPIO4
+  pin_led: GPIO2                # Wach-LED (viele DevKits haben hier eine LED), high = an
+  led_inverted: "false"
+
+packages:
+  propan_o_mat:                  # Firmware direkt aus GitHub, wird beim Kompilieren aktualisiert
+    url: https://github.com/weskona/propan-o-mat_ha
+    ref: main                    # fester Stand statt neuester: Release-Tag, z. B. v1.1.0
+    refresh: 1d                  # so oft schaut ESPHome nach einem neuen Stand (0s = bei jedem Kompilieren)
+    files:
+      - esphome/gasflaschenwaage.yaml
+      # - esphome/feste_ip.yaml    # feste IP (optional): einkommentieren und die vier Werte unter substitutions setzen
+
+# Kein Weck-Pin im Testaufbau: der interne Pull-up hält beim klassischen ESP32 im Tiefschlaf nicht, ein offener Pin
+# weckt dann sofort wieder (Display blinkt alle paar Sekunden). Wecken mit der EN-Taste, sonst alle sleep_normal.
+deep_sleep:
+  wakeup_pin: !remove
+
+binary_sensor:
+  - id: !remove wake_taster        # kein Taster am Testaufbau (offener Pin würde ständig auslösen)

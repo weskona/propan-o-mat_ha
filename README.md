@@ -53,6 +53,38 @@ input_boolean:
 
 Bilder mit Beispieldaten.
 
+## ESPHome-Firmware aktuell halten
+
+Unter [`esphome/`](esphome) liegt die Firmware der Waage, in [`esphome/vorlagen/`](esphome/vorlagen) je Display-Variante eine
+Gerätedatei, die sie als [Remote Package](https://esphome.io/components/packages/) direkt aus diesem Repository lädt:
+
+```yaml
+substitutions:
+  wifi_ssid: !secret wifi_ssid
+  wifi_password: !secret wifi_password
+  epd_model: 2.90inv2-r2
+
+packages:
+  propan_o_mat:
+    url: https://github.com/weskona/propan-o-mat_ha
+    ref: main                    # fester Stand: Release-Tag, z. B. v1.1.0
+    refresh: 1d
+    files:
+      - esphome/gasflaschenwaage.yaml
+```
+
+1. Passende Vorlage in den ESPHome-Konfigurationsordner legen, `secrets.yaml` mit `wifi_ssid` / `wifi_password` anlegen.
+2. Erstes Flashen per USB, danach OTA.
+3. **Update:** In HA „Waage wach halten“ einschalten, im ESPHome-Dashboard **Install → Wirelessly** – ESPHome holt den neuesten
+   Stand selbst (höchstens einmal am Tag, sofort mit „Clean Build Files“). Einstellungen und Kalibrierung bleiben erhalten.
+
+| Vorlage | Display |
+|---|---|
+| `gasflaschenwaage-v2.yaml` | Waveshare 2,9" V2 (schwarz/weiß) – Standard |
+| `gasflaschenwaage-v2-alt.yaml` | Waveshare 2,9" V2, älterer Treiber (bei Bildfehlern) |
+| `gasflaschenwaage-b-v3.yaml` | Waveshare 2,9" (B) V3 (rot/schwarz/weiß) |
+| `gasflaschenwaage-test-esp32.yaml` | Testaufbau ESP32-DevKitC ohne Hauptplatine |
+
 ## Für eine gute Auswertung
 
 - Ein paar Mal „Waage wach halten“ für 2–3 Minuten einschalten, am besten nach längerem Schlaf – daraus entsteht die Einschwingkurve.
@@ -67,8 +99,10 @@ Die Auswertung (`analyse.py`) ist reines Python und läuft auch ohne Home Assist
 Home Assistant integration for the PROPAN-O-MAT gas bottle scale (ESPHome): a sidebar panel with a per-scale CSV log, an analysis
 of measurement quality (noise, settling after wake-up, daily and temperature drift, outliers) with recommendations, and a
 calibration helper using reference weights. Install via HACS as a custom repository (category *Integration*). The UI is German.
+The ESPHome firmware of the scale lives in `esphome/`; the device templates in `esphome/vorlagen/` load it as a remote package,
+so a wireless install from the ESPHome dashboard always pulls the latest version.
 
 ## Lizenz
 
-MIT, siehe [LICENSE](LICENSE). Schrift Outfit: SIL Open Font License 1.1. Design nach dem Vorbild von
+MIT, siehe [LICENSE](LICENSE). Schriften Outfit (Panel) und Roboto Condensed (Firmware): SIL Open Font License 1.1. Design nach dem Vorbild von
 [Glow Dashboard](https://github.com/deepblue120/glow-dashboard).

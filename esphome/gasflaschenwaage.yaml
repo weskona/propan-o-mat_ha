@@ -1,0 +1,879 @@
+# PROPAN-O-MAT – Gasflaschenwaage (Hauptplatine v1.1/v1.2, ESP32-C3-WROOM-02, Waveshare 2.9" V2)
+#
+# Ablauf pro Aufwachen (Timer alle 30 min oder WAKE-Taster):
+#   E-Paper ein → stabiles Gewicht abwarten → WLAN da? dann Uhrzeit (SNTP) und Werte an Home Assistant
+#   → Display neu zeichnen → Display aus, HX711 aus → Tiefschlaf.
+# Wachbleiben für OTA/Kalibrierung: in HA input_boolean.gasflaschenwaage_wach einschalten
+# (Helfer anlegen), dann bleibt die Waage wach, bis der Schalter wieder aus ist.
+# Ohne Akku (nur USB, z. B. bei der Inbetriebnahme) schläft sie gar nicht – so lässt sie sich in HA hinzufügen.
+#
+# Kalibrierung aus Home Assistant (Waage wach): ohne Last „Waage nullen“, dann bekanntes Gewicht
+# auflegen, „Kalibriergewicht“ eintragen und „Waage kalibrieren“ drücken. Nullpunkt und Faktor
+# werden im Gerät gespeichert (globals cal_offset/cal_scale), kein Neu-Flashen nötig.
+
+substitutions:
+  name: gasflaschenwaage
+  friendly: PROPAN-O-MAT
+  sleep_normal: 30min            # Messintervall
+  sleep_akku_leer: 6h
+  log_level: INFO
+  epd_model: 2.90inv2-r2         # Display-Variante, wird von gasflaschenwaage-*.yaml überschrieben
+  epd_rotation: "270"           # steht die Anzeige auf dem Kopf: "90"
+  epd_refresh: 15s              # höchstens so lange auf das Ende des Refresh warten (BUSY), bevor abgeschaltet oder neu gezeichnet wird
+  # Chip und Pins der Hauptplatine (ESP32-C3) – gasflaschenwaage-test-esp32.yaml überschreibt sie für ein ESP32-DevKit
+  board: esp32-c3-devkitm-1
+  log_uart: USB_SERIAL_JTAG     # Logs über USB; GPIO20/21 (UART0) sind EPD_BUSY und HX_SCK
+  pin_wake: GPIO4               # WAKE-Taster (J6), low-aktiv
+  pin_epd_power: GPIO2          # P-MOSFET AO3401A, low = ein
+  pin_hx_dout: GPIO5
+  hx_sck: "21"                  # HX711 PD_SCK (GPIO-Nummer, wird im Schlaf high gehalten)
+  pin_akku: GPIO3               # ADC, Teiler 1M/1M
+  pin_spi_clk: GPIO6
+  pin_spi_mosi: GPIO7
+  pin_epd_cs: GPIO10
+  pin_epd_dc: GPIO1
+  pin_epd_rst: GPIO0
+  pin_epd_busy: GPIO20
+  pin_led: GPIO8                # Wach-LED (nachgerüstet: LED + 1k von 3V3 nach GPIO8, parallel zu R12), low = an
+  led_inverted: "true"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly}
+  on_boot:
+    - priority: 800
+      then:
+        - lambda: |-
+            gpio_deep_sleep_hold_dis();
+            gpio_hold_dis(GPIO_NUM_${hx_sck});      // HX711 PD_SCK wieder freigeben
+    # Erst nach dem Einrichten der Ausgänge (HARDWARE, 800) und vor dem Display (PROCESSOR, 400) einschalten – bei
+    # priority 800 setzte das Einrichten des Ausgangs ihn wieder auf „aus“, das Display blieb ohne Strom (Gate Q1 = 3,3 V)
+    - priority: 700
+      then:
+        - output.turn_on: epd_power          # E-Paper-Versorgung (Q1) ein
+        - output.turn_on: wach_led           # leuchtet, solange die Waage wach ist
+        - logger.log:
+            level: INFO
+            format: "Display-Versorgung ein"
+    - priority: -100
+      then:
+        - script.execute: messzyklus
+  # Läuft vor jedem Tiefschlaf – auch wenn run_duration (Notbremse) oder „Wach bleiben aus“ den Schlaf auslöst
+  on_shutdown:
+    then:
+      - output.turn_off: epd_power
+      - output.turn_off: wach_led
+      # HX711 abschalten: PD_SCK high halten, sonst fließen im Schlaf ca. 4 mA (HX711 + Brücke)
+      - lambda: |-
+          gpio_set_direction(GPIO_NUM_${hx_sck}, GPIO_MODE_OUTPUT);
+          gpio_set_level(GPIO_NUM_${hx_sck}, 1);
+          gpio_hold_en(GPIO_NUM_${hx_sck});
+          gpio_deep_sleep_hold_en();
+
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+
+logger:
+  level: ${log_level}            # Fehlersuche: in der Gerätedatei log_level: DEBUG setzen (zeigt u. a. Display und Taster)
+  hardware_uart: ${log_uart}
+
+api:
+  id: ha_api
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: ${wifi_ssid}            # aus der Gerätedatei (dort !secret) – Remote Packages dürfen kein !secret enthalten
+  password: ${wifi_password}
+  fast_connect: true
+  power_save_mode: light
+
+time:
+  - platform: sntp
+    id: uhr
+    timezone: Europe/Berlin
+
+deep_sleep:
+  id: sleeper
+  run_duration: 90s          # Notbremse, normal schläft der Messzyklus nach ca. 15 s
+  sleep_duration: ${sleep_normal}
+  wakeup_pin:
+    number: ${pin_wake}      # WAKE-Taster (J6), low-aktiv
+    inverted: true
+    allow_other_uses: true   # auch als binary_sensor „WAKE-Taster“ (Tastendruck im wachen Zustand)
+    mode:
+      input: true
+      pullup: true
+
+# ---------------------------------------------------------------- Einstellungen aus HA
+number:
+  - platform: template
+    name: "Flasche Leergewicht"       # Tara der Flasche (Prägung „TW“ am Kragen)
+    id: leergewicht
+    on_value:                  # in HA geändert -> Werte und Display neu (wenn wach)
+      - script.execute: anzeige_neu
+    icon: mdi:weight
+    entity_category: config
+    mode: box
+    min_value: 3
+    max_value: 20
+    step: 0.1
+    unit_of_measurement: kg
+    optimistic: true
+    restore_value: true
+    initial_value: 10.5        # Tara laut Prägung am Flaschenkragen (11 kg ≈ 10–13 kg, 5 kg ≈ 6–7 kg)
+  - platform: template
+    name: "Flasche Füllmenge"
+    id: fuellmenge
+    on_value:                  # in HA geändert -> Werte und Display neu (wenn wach)
+      - script.execute: anzeige_neu
+    icon: mdi:gas-cylinder
+    entity_category: config
+    min_value: 5
+    max_value: 11
+    step: 1
+    unit_of_measurement: kg
+    optimistic: true
+    restore_value: true
+    initial_value: 11
+  - platform: template
+    name: "Warnschwelle"
+    id: warnschwelle
+    on_value:                  # in HA geändert -> Werte und Display neu (wenn wach)
+      - script.execute: anzeige_neu
+    icon: mdi:alert
+    entity_category: config
+    min_value: 5
+    max_value: 50
+    step: 5
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    initial_value: 20
+  - platform: template
+    name: "Kalibriergewicht"          # bekanntes Referenzgewicht für „Waage kalibrieren“
+    id: kal_gewicht
+    icon: mdi:scale-balance
+    entity_category: config
+    mode: box
+    min_value: 0.5
+    max_value: 50
+    step: 0.01
+    unit_of_measurement: kg
+    optimistic: true
+    restore_value: true
+    initial_value: 10
+
+# ---------------------------------------------------------------- Knöpfe (nur bei wacher Waage wirksam)
+button:
+  - platform: template
+    name: "Waage nullen (ohne Flasche)"
+    id: btn_nullen
+    icon: mdi:numeric-0-box-outline
+    entity_category: config
+    on_press:
+      - lambda: |-
+          float r = id(waage_roh).state;
+          if (isnan(r)) { ESP_LOGW("kal", "Kein Rohwert – Waage wach?"); return; }
+          id(cal_offset) = r;
+          ESP_LOGI("kal", "Nullpunkt gesetzt: %.0f", r);
+      - component.update: gewicht_roh
+  - platform: template
+    name: "Waage kalibrieren (Kalibriergewicht aufgelegt)"
+    id: btn_kalibrieren
+    icon: mdi:scale-balance
+    entity_category: config
+    on_press:
+      - lambda: |-
+          float r = id(waage_roh).state, kg = id(kal_gewicht).state;
+          float d = r - id(cal_offset);
+          if (isnan(r) || kg <= 0 || fabsf(d) < 1000) { ESP_LOGW("kal", "Kalibrieren abgebrochen (Rohwert %.0f, Differenz %.0f)", r, d); return; }
+          id(cal_scale) = d / kg;            // negatives Vorzeichen = A+/A- vertauscht, wird so mit korrigiert
+          ESP_LOGI("kal", "Faktor gesetzt: %.1f Rohwert/kg", id(cal_scale));
+      - component.update: gewicht_roh
+  - platform: template
+    name: "Neue Flasche"
+    id: btn_neue_flasche
+    icon: mdi:gas-cylinder
+    on_press:
+      - lambda: |-
+          id(letzte_kg) = -1; id(verbrauch_tag) = 0;
+          ESP_LOGI("gas", "Neue Flasche (manuell) – Verbrauch zurückgesetzt");
+
+binary_sensor:
+  - platform: gpio                     # BUSY des E-Papers: high, solange es zeichnet
+    id: epd_busy
+    internal: true
+    pin:
+      number: ${pin_epd_busy}
+      allow_other_uses: true
+  - platform: status                 # in HA: verbunden = wach, getrennt = schläft
+    name: "Online"
+  - platform: gpio                   # WAKE-Taster im wachen Zustand: neue Messung + Display neu zeichnen
+    id: wake_taster
+    name: "WAKE-Taster"
+    entity_category: diagnostic
+    pin:
+      number: ${pin_wake}
+      inverted: true
+      allow_other_uses: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on: 50ms
+    on_press:
+      - logger.log: "WAKE-Taster gedrückt – neue Messung"
+      - if:
+          condition:
+            not:
+              script.is_running: messzyklus
+          then:
+            - script.execute: messzyklus
+    on_click:                          # 3 s halten: Wartungsmodus ein/aus (wach bleiben ohne HA, z. B. zum Messen)
+      - min_length: 3s
+        max_length: 15s
+        then:
+          - lambda: |-
+              id(wartung) = !id(wartung);
+              ESP_LOGI("wartung", "Wartungsmodus %s", id(wartung) ? "EIN – kein Tiefschlaf" : "AUS");
+          - if:
+              condition:
+                lambda: return id(wartung);
+              then:
+                - deep_sleep.prevent: sleeper
+          - wait_until:                  # läuft gerade ein Messzyklus (z. B. beim Wecken mit WAKE), erst dessen Refresh abwarten
+              condition:
+                not:
+                  script.is_running: messzyklus
+              timeout: 30s
+          - script.execute: epd_zeichnen
+          - script.wait: epd_zeichnen
+          - if:
+              condition:
+                lambda: return !id(wartung);
+              then:
+                - if:
+                    condition:
+                      and:
+                        - binary_sensor.is_off: wach_bleiben
+                        - lambda: return id(akku_da);       # ohne Akku (USB) nie schlafen
+                    then:
+                      - deep_sleep.allow: sleeper
+                - script.execute: schlafen
+  - platform: homeassistant
+    id: wach_bleiben
+    entity_id: input_boolean.gasflaschenwaage_wach
+    on_press:
+      - deep_sleep.prevent: sleeper
+      - script.execute: anzeige_neu        # „WACH“ aufs Display (sonst erst beim nächsten Messzyklus)
+    on_release:
+      - if:                                # Messung fertig -> „WACH“ wegnehmen, dann regulär schlafen
+          condition:
+            not:
+              script.is_running: messzyklus
+          then:
+            - script.execute: epd_zeichnen       # zeichnen und warten, bis der Refresh fertig ist
+            - script.wait: epd_zeichnen
+            - script.execute: schlafen
+      - if:
+          condition:
+            lambda: return !id(wartung) && id(akku_da);   # ohne Akku (USB) nie schlafen
+          then:
+            - deep_sleep.allow: sleeper
+  - platform: template
+    name: "Gas fast leer"
+    id: gas_leer_warnung
+    device_class: problem
+    lambda: |-
+      if (isnan(id(gas_pct).state)) return {};
+      return id(gas_pct).state < id(warnschwelle).state;
+
+# ---------------------------------------------------------------- Merker (überleben Tiefschlaf)
+globals:
+  - id: akku_da                # Ergebnis der Akku-Erkennung im Messzyklus
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: akku_min
+    type: float
+    restore_value: false
+  - id: akku_max
+    type: float
+    restore_value: false
+  - id: akku_summe
+    type: float
+    restore_value: false
+  - id: anzeige_kg             # zuletzt auf dem Display gezeigte Restmenge (für das Nachzeichnen im Wachbetrieb)
+    type: float
+    restore_value: false
+    initial_value: "NAN"
+  - id: anzeige_pct            # zuletzt gezeigter Füllstand
+    type: float
+    restore_value: false
+    initial_value: "NAN"
+  - id: anzeige_akku           # zuletzt gezeigter Akkustand
+    type: float
+    restore_value: false
+    initial_value: "NAN"
+  - id: wartung                # Wartungsmodus (WAKE 3 s halten): bleibt wach, bis erneut 3 s gehalten oder Neustart
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: letzte_kg              # Restgas bei der letzten Verbrauchsrechnung
+    type: float
+    restore_value: true
+    initial_value: "-1"
+  - id: letzte_zeit            # Unix-Zeit der letzten Verbrauchsrechnung
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+  - id: verbrauch_tag          # geglätteter Verbrauch kg/Tag
+    type: float
+    restore_value: true
+    initial_value: "0"
+  - id: cal_offset             # Kalibrierung: Rohwert ohne Last
+    type: float
+    restore_value: true
+    initial_value: "120000"
+  - id: cal_scale              # Kalibrierung: Rohwert je kg (Vorzeichen = Brückenpolung)
+    type: float
+    restore_value: true
+    initial_value: "40000"
+
+switch:
+  - platform: output                 # Diagnose: E-Paper-Versorgung (Q1) von Hand schalten; schaltet sie beim Start ein
+    id: display_versorgung
+    name: "Display-Versorgung"
+    output: epd_power
+    entity_category: config
+    restore_mode: ALWAYS_ON
+
+output:
+  - platform: gpio                   # Wach-LED; ohne nachgerüstete LED harmlos (GPIO8 hat nur den Pull-up R12)
+    id: wach_led
+    pin:
+      number: ${pin_led}
+      inverted: ${led_inverted}
+  - platform: gpio
+    id: epd_power
+    pin:
+      number: ${pin_epd_power}   # P-MOSFET AO3401A, low = ein
+      inverted: true
+
+# ---------------------------------------------------------------- Sensoren
+sensor:
+  - platform: hx711
+    id: waage_roh
+    name: "Waage Rohwert"
+    icon: mdi:numeric
+    entity_category: diagnostic
+    dout_pin: ${pin_hx_dout}
+    clk_pin: GPIO${hx_sck}
+    gain: 128
+    update_interval: 400ms
+    accuracy_decimals: 0
+    filters:
+      - median:
+          window_size: 7
+          send_every: 7
+          send_first_at: 7
+    on_value:
+      - component.update: gewicht_roh
+
+  - platform: template
+    id: gewicht_roh
+    name: "Gasflasche Gewicht brutto"
+    icon: mdi:weight-kilogram
+    unit_of_measurement: kg
+    device_class: weight
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    lambda: |-
+      float r = id(waage_roh).state;
+      if (isnan(r) || fabsf(id(cal_scale)) < 1) return NAN;
+      return (r - id(cal_offset)) / id(cal_scale);
+    on_value:                  # bei wacher Waage laufend aktualisieren
+      - component.update: gas_kg
+      - component.update: gas_pct
+
+  - platform: template
+    name: "Kalibrierung Nullpunkt"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return id(cal_offset);
+  - platform: template
+    name: "Kalibrierung Faktor"
+    unit_of_measurement: "/kg"
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: 60s
+    lambda: return id(cal_scale);
+
+  - platform: template
+    id: gas_kg
+    name: "Gas Restmenge"
+    icon: mdi:gas-cylinder
+    unit_of_measurement: kg
+    device_class: weight
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+    lambda: |-
+      if (isnan(id(gewicht_roh).state)) return NAN;
+      float g = id(gewicht_roh).state - id(leergewicht).state;
+      return g < 0 ? 0 : g;
+
+  - platform: template
+    id: gas_pct
+    name: "Gas Füllstand"
+    icon: mdi:propane-tank
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+    lambda: |-
+      if (isnan(id(gas_kg).state)) return NAN;
+      float p = id(gas_kg).state / id(fuellmenge).state * 100.0f;
+      return p < 0 ? 0 : (p > 100 ? 100 : p);
+
+  - platform: template
+    id: verbrauch
+    name: "Gas Verbrauch"
+    icon: mdi:fire
+    unit_of_measurement: kg/d
+    accuracy_decimals: 2
+    update_interval: never
+    lambda: return id(verbrauch_tag);
+
+  - platform: template
+    id: reichweite
+    name: "Gas Reichweite"
+    icon: mdi:calendar-clock
+    unit_of_measurement: d
+    accuracy_decimals: 0
+    update_interval: never
+    lambda: |-
+      if (isnan(id(gas_kg).state) || id(verbrauch_tag) < 0.01f) return NAN;
+      return id(gas_kg).state / id(verbrauch_tag);
+
+  - platform: adc
+    id: akku_v
+    name: "Akku Spannung"
+    pin: ${pin_akku}
+    attenuation: 12db
+    samples: 16
+    update_interval: never
+    accuracy_decimals: 2
+    filters:
+      - multiply: 2.0          # Teiler 1M/1M
+
+  - platform: template
+    id: akku_pct
+    name: "Akku"
+    device_class: battery
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: never
+    lambda: |-
+      float v = id(akku_v).state;
+      if (!id(akku_da) || isnan(v)) return NAN;              // kein Akku → USB-Betrieb (Erkennung im Messzyklus)
+      static const float tab[][2] = {{3.30,0},{3.50,8},{3.65,20},{3.72,35},{3.80,50},
+                                     {3.88,62},{3.97,75},{4.06,88},{4.15,100}};
+      if (v <= tab[0][0]) return 0;
+      for (int i = 1; i < 9; i++)
+        if (v <= tab[i][0])
+          return tab[i-1][1] + (v - tab[i-1][0]) / (tab[i][0] - tab[i-1][0]) * (tab[i][1] - tab[i-1][1]);
+      return 100;
+
+  - platform: wifi_signal
+    id: wlan_dbm
+    name: "WLAN Signal"
+    update_interval: never
+
+text_sensor:
+  - platform: wifi_info              # Diagnose: IP- und MAC-Adresse (z. B. für feste IP / Router-Reservierung)
+    ip_address:
+      name: "IP-Adresse"
+      entity_category: diagnostic
+    mac_address:
+      name: "MAC-Adresse"
+      entity_category: diagnostic
+  - platform: template                 # Zeitpunkt der letzten Meldung (HA zeigt „vor x Minuten“); als Text mit Zeitzone,
+    id: zuletzt                        # ein float-Sensor wäre bei Unix-Zeit nur auf ca. 2 min genau
+    name: "Zuletzt gemeldet"
+    device_class: timestamp
+    entity_category: diagnostic
+    update_interval: never
+    lambda: |-
+      auto t = id(uhr).utcnow();
+      if (!t.is_valid()) return {};
+      return t.strftime("%Y-%m-%dT%H:%M:%SZ");
+
+# ---------------------------------------------------------------- Messzyklus
+# Solange die Waage wach ist: jede Minute den Akku nachmessen und das Display neu zeichnen, wenn sich Restmenge (≥ 50 g),
+# Füllstand (≥ 1 %) oder Akkustand (≥ 3 %) geändert haben – sonst zeigt es bis zum nächsten Messzyklus den alten Stand
+interval:
+  - interval: 60s
+    then:
+      - if:                                # wach: Akku alle 60 s nachmessen (zeigt z. B. das Laden an USB)
+          condition:
+            and:
+              - not:
+                  script.is_running: messzyklus
+              - not:
+                  script.is_running: schlafen
+          then:
+            - script.execute: akku_messen
+            - script.wait: akku_messen
+      - if:
+          condition:
+            and:
+              - not:
+                  script.is_running: messzyklus
+              - not:
+                  script.is_running: schlafen
+              - lambda: |-
+                  float kg = id(gas_kg).state, alt = id(anzeige_kg);
+                  float p = id(gas_pct).state, palt = id(anzeige_pct);
+                  float a = id(akku_pct).state, aalt = id(anzeige_akku);
+                  if (isnan(kg) != isnan(alt) || isnan(p) != isnan(palt) || isnan(a) != isnan(aalt)) return true;
+                  return (!isnan(kg) && fabsf(kg - alt) >= 0.05f) || (!isnan(p) && fabsf(p - palt) >= 1.0f) ||
+                         (!isnan(a) && fabsf(a - aalt) >= 3.0f);
+          then:
+            - logger.log: "Wachbetrieb: Werte geändert – Display neu"
+            - script.execute: epd_zeichnen
+
+script:
+  # Display zeichnen: erst warten, bis ein laufender Refresh fertig ist (BUSY low), dann zeichnen und das Ende des neuen
+  # Refresh abwarten. Der Treiber selbst wartet vor dem Zeichnen nur 1 s und bricht dann ab („Timeout while displaying image!“).
+  - id: epd_zeichnen
+    mode: queued
+    then:
+      - wait_until:
+          condition:
+            binary_sensor.is_off: epd_busy
+          timeout: ${epd_refresh}
+      - component.update: epd
+      - delay: 1s
+      - wait_until:
+          condition:
+            binary_sensor.is_off: epd_busy
+          timeout: ${epd_refresh}
+
+  - id: akku_messen                       # Akkuspannung und Erkennung „Akku eingelegt“ (Messzyklus und alle 60 s im Wachbetrieb)
+    mode: single
+    then:
+      # Ohne Zelle pendelt der BQ24074 an BAT zwischen ca. 0 und 4,2 V
+      # (Akku-Erkennung des Ladechips) – eine Einzelmessung kann dann wie ein Akku aussehen. Darum 10 Messungen über 1 s:
+      # nur wenn alle zwischen 2,8 und 4,3 V liegen und um weniger als 0,15 V schwanken, gilt ein Akku als eingelegt.
+      - lambda: id(akku_min) = 99; id(akku_max) = -1; id(akku_summe) = 0;
+      - repeat:
+          count: 10
+          then:
+            - lambda: |-
+                float v = id(akku_v).sample() * 2.0f;          // Teiler 1M/1M
+                if (isnan(v)) v = 0;
+                id(akku_min) = std::min(id(akku_min), v); id(akku_max) = std::max(id(akku_max), v); id(akku_summe) += v;
+            - delay: 100ms
+      - lambda: |-
+          id(akku_da) = id(akku_min) >= 2.8f && id(akku_max) <= 4.3f && id(akku_max) - id(akku_min) < 0.15f;
+          ESP_LOGD("akku", "BAT %.2f…%.2f V -> %s", id(akku_min), id(akku_max), id(akku_da) ? "Akku" : "kein Akku (USB)");
+          id(akku_v).publish_state(id(akku_summe) / 10 / 2.0f);   // Filter multipliziert wieder mit 2
+      - component.update: akku_pct
+
+  - id: anzeige_neu                       # Einstellung in HA geändert: Werte neu rechnen, Display neu (3 s warten, falls der Regler noch läuft)
+    mode: restart
+    then:
+      - delay: 3s
+      - wait_until:                        # nie in einen laufenden Display-Refresh des Messzyklus hinein zeichnen
+          condition:
+            not:
+              script.is_running: messzyklus
+          timeout: 30s
+      - if:
+          condition:
+            not:
+              script.is_running: schlafen
+          then:
+            - component.update: gas_kg
+            - component.update: gas_pct
+            - logger.log: "Anzeige neu"
+            - script.execute: epd_zeichnen
+
+  - id: messzyklus
+    mode: single
+    then:
+      - script.execute: akku_messen       # vor WLAN messen, sonst sackt die Spannung ab
+      - script.wait: akku_messen
+      - wait_until:
+          condition:
+            lambda: return !isnan(id(gewicht_roh).state);
+          timeout: 15s
+      - component.update: gas_kg
+      - component.update: gas_pct
+      # Ohne WLAN nicht auf Uhrzeit und Home Assistant warten (spart Strom bei Router-Ausfall)
+      - wait_until:
+          condition:
+            wifi.connected:
+          timeout: 5s
+      - if:
+          condition:
+            wifi.connected:
+          then:
+            - wait_until:
+                condition:
+                  time.has_time:
+                    id: uhr
+                timeout: 10s
+          else:
+            - logger.log:
+                level: WARN
+                format: "Kein WLAN – Messung nur aufs Display, ohne neue Uhrzeit und ohne HA"
+      - lambda: |-
+          // Verbrauch: höchstens alle 6 h neu rechnen (schont den Flash), Flaschenwechsel erkennen
+          float kg = id(gas_kg).state;
+          auto now = id(uhr).now();
+          if (!isnan(kg) && now.is_valid()) {
+            uint32_t t = now.timestamp;
+            if (id(letzte_kg) < 0 || kg > id(letzte_kg) + 1.0f) {        // Start oder neue Flasche
+              if (id(letzte_kg) >= 0) ESP_LOGI("gas", "Neue Flasche erkannt");
+              id(letzte_kg) = kg; id(letzte_zeit) = t; id(verbrauch_tag) = 0;
+            } else if (t > id(letzte_zeit) + 6 * 3600) {
+              float tage = (t - id(letzte_zeit)) / 86400.0f;
+              float rate = (id(letzte_kg) - kg) / tage;
+              if (rate < 0) rate = 0;
+              id(verbrauch_tag) = id(verbrauch_tag) <= 0 ? rate : 0.7f * id(verbrauch_tag) + 0.3f * rate;
+              id(letzte_kg) = kg; id(letzte_zeit) = t;
+            }
+          }
+      - component.update: verbrauch
+      - component.update: reichweite
+      - if:
+          condition:
+            wifi.connected:
+          then:
+            - wait_until:
+                condition:
+                  api.connected:
+                timeout: 6s
+      - component.update: wlan_dbm
+      - component.update: zuletzt
+      - script.execute: epd_zeichnen       # zeichnen und warten, bis der Refresh fertig ist
+      - script.wait: epd_zeichnen
+      - if:
+          condition:
+            or:
+              - binary_sensor.is_on: wach_bleiben
+              - lambda: return id(wartung);
+          then:
+            - logger.log:
+                level: INFO
+                format: "Wach bleiben / Wartungsmodus aktiv – kein Tiefschlaf"
+          else:
+            - if:                          # ohne Akku (nur USB, z. B. Inbetriebnahme): wach bleiben, damit die
+                condition:                 # Waage in HA hinzugefügt, kalibriert und per OTA geflasht werden kann
+                  lambda: return isnan(id(akku_pct).state);
+                then:
+                  - logger.log: "USB-Betrieb ohne Akku – kein Tiefschlaf"
+                  - deep_sleep.prevent: sleeper
+                else:
+                  - script.execute: schlafen
+
+  - id: schlafen                          # Display und HX711 schaltet on_shutdown ab
+    then:
+      - if:                                # „wach halten“ (HA), Wartungsmodus (WAKE 3 s) oder USB ohne Akku gewinnt immer
+          condition:
+            or:
+              - binary_sensor.is_on: wach_bleiben
+              - lambda: return id(wartung) || !id(akku_da);
+          then:
+            - logger.log:
+                level: INFO
+                format: "Wach bleiben / Wartungsmodus / USB ohne Akku – kein Tiefschlaf"
+          else:
+            - if:
+                condition:
+                  lambda: return !isnan(id(akku_pct).state) && id(akku_pct).state < 3;
+                then:
+                  - deep_sleep.enter:
+                      id: sleeper
+                      sleep_duration: ${sleep_akku_leer}
+                else:
+                  - deep_sleep.enter:
+                      id: sleeper
+                      sleep_duration: ${sleep_normal}
+
+# ---------------------------------------------------------------- Display
+spi:
+  clk_pin: ${pin_spi_clk}
+  mosi_pin: ${pin_spi_mosi}
+
+font:
+  - file: fonts/RobotoCondensed-700.ttf
+    id: f_zahl
+    size: 50
+    glyphs: "0123456789,.- k?"
+  - file: fonts/RobotoCondensed-700.ttf
+    id: f_titel
+    size: 17
+    glyphs: " !%()+,-./:0123456789?>ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzäöüÄÖÜß–…"
+  - file: fonts/RobotoCondensed-700.ttf
+    id: f_mittel
+    size: 20
+    glyphs: " !%()+,-./:0123456789?>ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzäöüÄÖÜß–…"
+  - file: fonts/RobotoCondensed-400.ttf
+    id: f_klein
+    size: 14
+    glyphs: " !%()+,-./:0123456789?>ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzäöüÄÖÜß–…"
+
+image:
+  - platform: file
+    file: images/flamme.png
+    id: img_flamme
+    type: binary
+    invert_alpha: true         # PNG ist schwarz auf weiß; ESPHome setzt sonst die weißen Pixel und malt sie schwarz
+  # Fußzeile: WLAN und Home Assistant verbunden / nicht verbunden (erzeugt mit symbole.py)
+  - platform: file
+    file: images/wlan.png
+    id: img_wlan
+    type: binary
+    invert_alpha: true
+  - platform: file
+    file: images/wlan_aus.png
+    id: img_wlan_aus
+    type: binary
+    invert_alpha: true
+  - platform: file
+    file: images/ha.png
+    id: img_ha
+    type: binary
+    invert_alpha: true
+  - platform: file
+    file: images/ha_aus.png
+    id: img_ha_aus
+    type: binary
+    invert_alpha: true
+
+display:
+  - platform: waveshare_epaper
+    id: epd
+    model: ${epd_model}        # siehe substitutions bzw. gasflaschenwaage-*.yaml
+    cs_pin: ${pin_epd_cs}
+    dc_pin: ${pin_epd_dc}
+    reset_pin: ${pin_epd_rst}
+    busy_pin:
+      number: ${pin_epd_busy}
+      allow_other_uses: true    # auch von epd_busy gelesen
+    rotation: ${epd_rotation}
+    full_update_every: 1
+    update_interval: never
+    lambda: |-
+      // 296 x 128 px, schwarz auf weiß
+      const auto S = COLOR_ON;
+      const auto W = COLOR_OFF;
+      float kg  = id(gas_kg).state;
+      float pct = id(gas_pct).state;
+      id(anzeige_kg) = kg; id(anzeige_pct) = pct; id(anzeige_akku) = id(akku_pct).state;
+      bool fehler = isnan(kg) || isnan(pct);
+      bool warn   = !fehler && pct < id(warnschwelle).state;
+
+      // ---- Gasflasche links (x 6..64), Füllstand von unten ----------------------
+      const int bx = 6, bw = 58, by0 = 34, by1 = 122;          // Körper
+      it.filled_rectangle(bx + 10, 0 + 22, bw - 20, 12, S);    // Kragen
+      it.filled_rectangle(bx + 22, 10, 14, 12, S);             // Ventil
+      it.filled_rectangle(bx + 16, 6, 26, 5, S);               // Handrad
+      it.filled_rectangle(bx + 18, 24, bw - 36, 8, W);         // Griffloch
+      // Körper mit runden Ecken (Radius 12)
+      const int r = 12;
+      it.filled_rectangle(bx + r, by0, bw - 2 * r, by1 - by0, S);
+      it.filled_rectangle(bx, by0 + r, bw, by1 - by0 - 2 * r, S);
+      it.filled_circle(bx + r, by0 + r, r, S);
+      it.filled_circle(bx + bw - r - 1, by0 + r, r, S);
+      it.filled_circle(bx + r, by1 - r - 1, r, S);
+      it.filled_circle(bx + bw - r - 1, by1 - r - 1, r, S);
+      // Innenraum weiß, dann Füllung schwarz von unten
+      const int ix0 = bx + 4, ix1 = bx + bw - 5, iy0 = by0 + 4, iy1 = by1 - 5;
+      it.filled_rectangle(ix0, iy0, ix1 - ix0 + 1, iy1 - iy0 + 1, W);
+      if (!fehler) {
+        int h = (int) ((iy1 - iy0 + 1) * pct / 100.0f + 0.5f);
+        if (h > 0) it.filled_rectangle(ix0, iy1 - h + 1, ix1 - ix0 + 1, h, S);
+      }
+      // Skalenstriche 25/50/75 % (im gefüllten Bereich weiß, sonst schwarz)
+      int fill_top = fehler ? iy1 + 1 : iy1 - (int) ((iy1 - iy0 + 1) * pct / 100.0f + 0.5f) + 1;
+      for (int q = 1; q < 4; q++) {
+        int y = iy1 - (iy1 - iy0) * q / 4;
+        it.line(ix0, y, ix0 + 8, y, y >= fill_top ? W : S);
+        it.line(ix1 - 8, y, ix1, y, y >= fill_top ? W : S);
+      }
+
+      // ---- Kopfzeile ----------------------------------------------------------------
+      const int x0 = 78;
+      it.image(x0, 0, id(img_flamme));
+      it.print(x0 + 28, 4, id(f_titel), S, "PROPAN-O-MAT");
+      it.printf(292, 4, id(f_titel), S, TextAlign::TOP_RIGHT, "%.0f kg", id(fuellmenge).state);
+      it.line(x0 + 28, 25, 292, 25, S);
+
+      // ---- Hauptwert ----------------------------------------------------------------
+      char buf[24];
+      if (fehler) {
+        it.print(x0, 34, id(f_zahl), S, "- - -");
+        it.print(x0, 88, id(f_mittel), S, "Waage prüfen");
+      } else {
+        snprintf(buf, sizeof(buf), "%.1f", kg);
+        for (char *c = buf; *c; c++) if (*c == '.') *c = ',';
+        int x1, y1, tw, th;
+        it.get_text_bounds(x0, 30, buf, id(f_zahl), TextAlign::TOP_LEFT, &x1, &y1, &tw, &th);
+        it.print(x0, 30, id(f_zahl), S, buf);
+        it.print(x0 + tw + 4, 58, id(f_mittel), S, "kg");
+        // Prozent rechts oben im Wertebereich
+        it.printf(292, 34, id(f_mittel), S, TextAlign::TOP_RIGHT, "%.0f %%", pct);
+
+        // Zeile darunter: Reichweite oder Warnung
+        float d = id(reichweite).state;
+        if (warn) {
+          it.filled_rectangle(x0, 84, 292 - x0, 22, S);
+          it.print((x0 + 292) / 2, 95, id(f_mittel), W, TextAlign::CENTER, "BALD LEER – TAUSCHEN");
+        } else if (!isnan(d)) {
+          if (d > 365) it.print(x0, 86, id(f_mittel), S, "Reichweite > 1 Jahr");
+          else it.printf(x0, 86, id(f_mittel), S, "noch ca. %.0f Tage", d);
+        } else {
+          it.print(x0, 86, id(f_klein), S, "Verbrauch wird ermittelt …");
+        }
+      }
+
+      // ---- Fußzeile ------------------------------------------------------------------
+      it.line(x0, 110, 292, 110, S);
+      // Akku-Symbol, ohne Akku (USB-Betrieb) ein Stecker
+      float ap = id(akku_pct).state;
+      if (isnan(ap)) {
+        it.filled_rectangle(x0, 118, 8, 2, S);           // Kabel
+        it.filled_rectangle(x0 + 8, 115, 8, 9, S);       // Steckerkörper
+        it.filled_rectangle(x0 + 16, 116, 6, 2, S);      // Kontakte
+        it.filled_rectangle(x0 + 16, 121, 6, 2, S);
+        it.print(x0 + 28, 112, id(f_klein), S, "USB");
+      } else {
+        it.rectangle(x0, 114, 22, 11, S);
+        it.filled_rectangle(x0 + 22, 117, 2, 5, S);
+        int fw = (int) (18 * ap / 100.0f + 0.5f);
+        if (fw > 0) it.filled_rectangle(x0 + 2, 116, fw, 7, S);
+        if (ap < 10) it.printf(x0 + 28, 112, id(f_klein), S, "%.0f %% laden!", ap);
+        else it.printf(x0 + 28, 112, id(f_klein), S, "%.0f %%", ap);
+      }
+      // WLAN und Home Assistant (durchgestrichen = bei der Messung nicht verbunden)
+      it.image(176, 114, wifi::global_wifi_component->is_connected() ? id(img_wlan) : id(img_wlan_aus));
+      it.image(195, 113, id(ha_api).is_connected() ? id(img_ha) : id(img_ha_aus));
+      // „WACH“: Waage bleibt wach (Schalter „wach halten“ oder USB-Betrieb ohne Akku) – das E-Paper behält das Bild,
+      // ohne Markierung schläft die Waage bzw. misst nur kurz
+      if (id(wach_bleiben).state || id(wartung) || isnan(id(akku_pct).state)) {
+        it.filled_rectangle(244, 62, 48, 17, S);
+        it.print(268, 63, id(f_klein), W, TextAlign::TOP_CENTER, "WACH");
+      }
+      // Uhrzeit der Messung
+      auto t = id(uhr).now();
+      if (t.is_valid()) it.strftime(292, 112, id(f_klein), S, TextAlign::TOP_RIGHT, "%d.%m. %H:%M", t);
