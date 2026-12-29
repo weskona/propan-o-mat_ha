@@ -212,7 +212,7 @@ binary_sensor:
       allow_other_uses: true
   - platform: status                 # in HA: verbunden = wach, getrennt = schläft
     name: "Online"
-  - platform: template               # an = kein Akku erkannt, Versorgung nur über USB („Akku“ zeigt dann 100 %)
+  - platform: template               # an = kein Akku erkannt, Versorgung nur über USB („Batterie“ zeigt dann 100 %)
     id: usb_betrieb
     name: "USB-Betrieb"
     device_class: plug
@@ -469,7 +469,7 @@ sensor:
 
   - platform: adc
     id: akku_v
-    name: "Akku Spannung"
+    name: "Batterie Spannung"        # Namen wie bei anderen Geräten in HA (Geräteklasse battery = „Batterie“)
     pin: ${pin_akku}
     attenuation: 12db
     samples: 16
@@ -480,7 +480,7 @@ sensor:
 
   - platform: template
     id: akku_pct
-    name: "Akku"
+    name: "Batterie"
     device_class: battery
     unit_of_measurement: "%"
     accuracy_decimals: 0

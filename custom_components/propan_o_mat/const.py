@@ -20,8 +20,8 @@ ROLLEN = {
     "pct": ("sensor", "Gas Füllstand"),
     "verbrauch": ("sensor", "Gas Verbrauch"),
     "reichweite": ("sensor", "Gas Reichweite"),
-    "akku_v": ("sensor", "Akku Spannung"),
-    "akku": ("sensor", "Akku"),
+    "akku_v": ("sensor", "Batterie Spannung"),
+    "akku": ("sensor", "Batterie"),
     "usb": ("binary_sensor", "USB-Betrieb"),
     "wlan": ("sensor", "WLAN Signal"),
     "offset": ("sensor", "Kalibrierung Nullpunkt"),
@@ -34,6 +34,9 @@ ROLLEN = {
     "btn_nullen": ("button", "Waage nullen (ohne Flasche)"),
     "btn_kal": ("button", "Waage kalibrieren (Kalibriergewicht aufgelegt)"),
 }
+
+# Frühere Namen (Firmware bis Ende 2026) – werden weiter erkannt
+ALT_NAMEN = {"akku_v": "Akku Spannung", "akku": "Akku"}
 
 # Werte, die in jeder Protokollzeile mitgeschrieben werden: Spalte -> Rolle
 PROTOKOLL_WERTE = {"roh": "roh", "brutto": "brutto", "rest": "rest", "akku_v": "akku_v", "wlan": "wlan"}

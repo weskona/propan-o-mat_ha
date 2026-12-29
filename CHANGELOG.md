@@ -19,6 +19,10 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 - ESPHome-Firmware der Waage unter `esphome/` (mit Schriften und Symbolen) und Gerätevorlagen je Display-Variante in
   `esphome/vorlagen/`, die sie als Remote Package aus diesem Repository laden – Update per „Install“ im ESPHome-Dashboard
 
+### Geändert
+- Firmware: Sensoren „Akku“ und „Akku Spannung“ heißen jetzt „Batterie“ und „Batterie Spannung“ (neue Entitäts-IDs
+  `sensor.<gerät>_batterie…`); die Integration erkennt alte und neue Namen
+
 ### Behoben
 - Firmware: ohne Akku (USB-Betrieb) zeigt „Akku“ 100 % statt „unbekannt“, damit Akku-Warnungen in HA nicht anschlagen; neuer
   Sensor „USB-Betrieb“, das Panel zeigt dann „USB“

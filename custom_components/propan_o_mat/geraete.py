@@ -14,7 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import slugify
 
-from .const import ROLLEN
+from .const import ALT_NAMEN, ROLLEN
 
 
 @dataclass
@@ -25,13 +25,17 @@ class Waage:
     device_id: str | None = None
 
 
-def _rolle_von(domain: str, name: str | None, object_id: str) -> str | None:
-    for rolle, (dom, fw_name) in ROLLEN.items():
-        if dom != domain:
-            continue
-        if name and name.strip().lower() == fw_name.lower():
+def _namen(alt: bool = True) -> list[tuple[str, str, str]]:
+    """(Rolle, Domäne, Firmware-Name), mit alt=True inkl. früherer Namen."""
+    liste = [(r, dom, n) for r, (dom, n) in ROLLEN.items()]
+    return liste + ([(r, ROLLEN[r][0], n) for r, n in ALT_NAMEN.items()] if alt else [])
+
+
+def _rolle_von(domain: str, name: str | None, object_id: str, alt: bool = True) -> str | None:
+    for rolle, dom, fw_name in _namen(alt):
+        if dom == domain and name and name.strip().lower() == fw_name.lower():
             return rolle
-    for rolle, (dom, fw_name) in sorted(ROLLEN.items(), key=lambda r: -len(slugify(r[1][1]))):
+    for rolle, dom, fw_name in sorted(_namen(alt), key=lambda r: -len(slugify(r[2]))):
         if dom == domain and (object_id == slugify(fw_name) or object_id.endswith("_" + slugify(fw_name))):
             return rolle
     return None
@@ -51,12 +55,12 @@ def finde_waagen(hass: HomeAssistant) -> list[Waage]:
             name = (dev.name_by_user or dev.name) if dev else e.device_id
             waagen[e.device_id] = Waage(schluessel=e.device_id, name=name or "PROPAN-O-MAT", device_id=e.device_id)
     for w in waagen.values():
-        for e in er.async_entries_for_device(ent_reg, w.device_id):
-            if e.disabled_by:
-                continue
-            rolle = _rolle_von(e.domain, e.original_name or e.name, e.entity_id.split(".", 1)[1])
-            if rolle and rolle not in w.entitaeten:
-                w.entitaeten[rolle] = e.entity_id
+        eintraege = [e for e in er.async_entries_for_device(ent_reg, w.device_id) if not e.disabled_by]
+        for alt in (False, True):              # erst aktuelle Namen, dann frühere (ältere Firmware)
+            for e in eintraege:
+                rolle = _rolle_von(e.domain, e.original_name or e.name, e.entity_id.split(".", 1)[1], alt)
+                if rolle and rolle not in w.entitaeten:
+                    w.entitaeten[rolle] = e.entity_id
 
     # 2. Entitäten ohne Gerät: über den Präfix der Entitäts-ID
     belegt = {eid for w in waagen.values() for eid in w.entitaeten.values()}
@@ -70,9 +74,9 @@ def finde_waagen(hass: HomeAssistant) -> list[Waage]:
             continue
         praefix = oid[: -len(roh_suffix)]
         w = Waage(schluessel=f"praefix:{praefix}", name=st.attributes.get("friendly_name", praefix).replace(" Waage Rohwert", ""))
-        for rolle, (dom, fw_name) in ROLLEN.items():
+        for rolle, dom, fw_name in _namen():
             eid = f"{dom}.{praefix}_{slugify(fw_name)}"
-            if hass.states.get(eid) is not None:
+            if rolle not in w.entitaeten and hass.states.get(eid) is not None:
                 w.entitaeten[rolle] = eid
         waagen[w.schluessel] = w
     return sorted(waagen.values(), key=lambda w: w.name.lower())
