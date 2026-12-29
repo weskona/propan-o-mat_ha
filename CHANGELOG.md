@@ -15,6 +15,11 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Behoben
+- Geräteliste in den Einstellungen brauchte auf manchen Systemen fast 3 s Rechenzeit in HA (bei nur wenigen
+  ESPHome-Geräten). Jetzt nur noch über die Indizes von HA (Geräte je ESPHome-Eintrag, Sensoren „…_waage_rohwert“) statt
+  über alle Geräte und deren Entitäten
+
 ## [1.1.5] - 2026-12-29
 
 ### Geändert

@@ -87,23 +87,37 @@ def erstauswahl(hass: HomeAssistant) -> list[str]:
 
 def kandidaten(hass: HomeAssistant, auswahl: list[str] | None = None, zeiten: dict | None = None) -> list[dict]:
     """Geräte für die Auswahl im Panel: alle ESPHome-Geräte (dazu gewählte, auch wenn sie nicht von ESPHome sind).
-    „rohwert“ = Gerät hat den Sensor „Waage Rohwert“, ist also sehr wahrscheinlich eine PROPAN-O-MAT."""
+    „rohwert“ = Gerät hat den Sensor „Waage Rohwert“, ist also sehr wahrscheinlich eine PROPAN-O-MAT.
+    Nur über die Indizes von HA (Geräte je Integrationseintrag, Zustände je Domäne) – kein Durchlauf über alle Geräte
+    oder Entitäten, das war auf manchen Systemen sekundenlang."""
     zeiten = {} if zeiten is None else zeiten
     t = time.monotonic()
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
-    gewaehlt = set(auswahl or [])
-    esphome = {e.entry_id for e in hass.config_entries.async_entries("esphome")}
+    geraete = {}
+    for entry in hass.config_entries.async_entries("esphome"):
+        for dev in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
+            geraete[dev.id] = dev
+    for device_id in auswahl or []:
+        if not device_id.startswith("praefix:") and device_id not in geraete:
+            dev = dev_reg.async_get(device_id)
+            if dev:
+                geraete[device_id] = dev
     zeiten["start"] = round(time.monotonic() - t, 3)
-    liste = []
-    for dev in list(dev_reg.devices.values()):
-        if not (dev.config_entries & esphome) and dev.id not in gewaehlt:
-            continue
-        rohwert = any(e.domain == "sensor" and _ist_roh(e) for e in er.async_entries_for_device(ent_reg, dev.id))
-        liste.append({"id": dev.id, "name": _geraetename(dev), "rohwert": rohwert,
-                      "modell": " ".join(x for x in (dev.manufacturer, dev.model) if x) or None})
-    zeiten["geraete"] = round(time.monotonic() - t - zeiten["start"], 3)
+
+    t = time.monotonic()
+    mit_rohwert = set()
+    for st in hass.states.async_all("sensor"):
+        oid = st.entity_id.split(".", 1)[1]
+        if oid == _ROH_SLUG or oid.endswith("_" + _ROH_SLUG):
+            reg = ent_reg.async_get(st.entity_id)
+            if reg and reg.device_id:
+                mit_rohwert.add(reg.device_id)
+    liste = [{"id": dev.id, "name": _geraetename(dev), "rohwert": dev.id in mit_rohwert,
+              "modell": " ".join(x for x in (dev.manufacturer, dev.model) if x) or None} for dev in geraete.values()]
+    zeiten["geraete"] = round(time.monotonic() - t, 3)
     zeiten["anzahl"] = len(liste)
+
     t = time.monotonic()
     for w in _praefix_waagen(hass, set()):
         liste.append({"id": w.schluessel, "name": w.name, "rohwert": True, "modell": "Entitäten ohne Gerät"})
