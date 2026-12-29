@@ -15,6 +15,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+## [1.1.2] - 2026-12-29
+
 ### Geändert
 - Panel öffnet schneller: zeigt sofort den zuletzt geladenen Stand (im Browser gespeichert) und holt die frischen Daten im
   Hintergrund; HA liefert eine unveränderte Auswertung aus dem Zwischenspeicher, statt das Protokoll neu zu lesen
@@ -72,7 +74,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 - Kalibrierhilfe mit Referenzgewichten (Vorschlag für Nullpunkt und Faktor, Fehler bei voller Flasche, Linearität)
 - Installation über HACS (benutzerdefiniertes Repository)
 
-[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.1...HEAD
+[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/weskona/propan-o-mat_ha/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/weskona/propan-o-mat_ha/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/weskona/propan-o-mat_ha/releases/tag/v1.0.0
