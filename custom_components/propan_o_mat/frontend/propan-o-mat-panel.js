@@ -132,7 +132,7 @@ const LOGO = `<svg viewBox="0 0 64 64"><defs><linearGradient id="fl" x1="0" y1="
 const TABS = [["uebersicht", "Übersicht"], ["analyse", "Analyse"], ["kalibrierung", "Kalibrierung"], ["protokoll", "Protokoll"],
   ["einstellungen", `<ha-icon icon="mdi:cog-outline"></ha-icon>`, "Einstellungen"]];
 /* Fehler aus callWS lesbar machen (HA liefert {code, message}, manchmal auch nur einen Code) */
-const PANEL_VERSION = "1.1.0";   // beim Bauen aus const.py eingesetzt
+const PANEL_VERSION = "1.1.1";   // beim Bauen aus const.py eingesetzt
 const fehlerText = (e) => (e && (e.message || e.code)) || (e && typeof e === "object" ? JSON.stringify(e) : String(e));
 const ZEITRAUM = [[1, "1 T"], [7, "7 T"], [30, "30 T"], [90, "90 T"], [365, "1 J"]];
 
