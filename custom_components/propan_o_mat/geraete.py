@@ -28,7 +28,7 @@ class Waage:
 def _namen(alt: bool = True) -> list[tuple[str, str, str]]:
     """(Rolle, Domäne, Firmware-Name), mit alt=True inkl. früherer Namen."""
     liste = [(r, dom, n) for r, (dom, n) in ROLLEN.items()]
-    return liste + ([(r, ROLLEN[r][0], n) for r, n in ALT_NAMEN.items()] if alt else [])
+    return liste + ([(r, dom, n) for r, (dom, n) in ALT_NAMEN.items()] if alt else [])
 
 
 def _rolle_von(domain: str, name: str | None, object_id: str, alt: bool = True) -> str | None:

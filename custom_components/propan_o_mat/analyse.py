@@ -5,7 +5,11 @@ Reines Python ohne Home-Assistant-Abhängigkeit, damit es sich auch außerhalb v
 
 Eingabe: Zeilen des Protokolls (siehe `protokoll.py`), je Zeile ein dict mit
   ts (Unix-Zeit), typ ("messung", "wach", "schlaf", "referenz", "notiz", "flaschenwechsel"),
-  roh (HX711-Rohwert), brutto (kg), rest (kg), akku_v (V), wlan (dBm), temp (°C, optional), wert (kg bei Referenz), notiz.
+  roh (HX711-Rohwert), brutto (kg), rest (kg), akku_v (V), wlan (dBm), temp (°C, optional), wert (kg bei Referenz), notiz,
+  t_wach (s seit dem Wecken, Firmware „Zeit seit Wecken“), korr (von der Firmware abgezogene Korrektur, g).
+
+Gerechnet wird mit dem Rohwert und der aktuellen Kalibrierung, also ohne die Korrekturen der Firmware: Die Vorschläge
+(Einschwingkorrektur, Temperaturkoeffizient) sind damit absolute Werte und lassen sich direkt in die Waage übernehmen.
 
 Ausgabe: ein JSON-fähiges dict mit Kennzahlen, Reihen für die Diagramme und Empfehlungen.
 """
@@ -94,10 +98,11 @@ def _kg_umrechnung(rows, offset, faktor):
 
 
 def _wert_kg(z, umrechnung):
-    if z.get("brutto") is not None:
-        return z["brutto"]
+    """Gewicht ohne Firmware-Korrekturen: aus dem Rohwert, nur ohne Rohwert/Kalibrierung das gemeldete Gewicht"""
     if z.get("roh") is not None and umrechnung:
         return umrechnung(z["roh"])
+    if z.get("brutto") is not None:
+        return z["brutto"] + (z.get("korr") or 0) / 1000
     return None
 
 
@@ -149,6 +154,30 @@ def sitzungen_bilden(rows, umrechnung=None):
 
 
 # ------------------------------------------------------------------ Teil-Auswertungen
+def _exp_fit(punkte, rauschen):
+    """Abweichung(t) = A · e^(−t/τ) an Punkte (t, abw) anpassen: τ per Gitter, A jeweils per kleinsten Quadraten."""
+    if len(punkte) < 10:
+        return None
+    sse0 = sum(y * y for _, y in punkte)
+    best = None
+    tau = 1.0
+    while tau <= 60:
+        e = [math.exp(-t / tau) for t, _ in punkte]
+        nenner = sum(x * x for x in e)
+        if nenner > 0:
+            a = sum(x * y for x, (_, y) in zip(e, punkte)) / nenner
+            sse = sum((y - a * x) ** 2 for x, (_, y) in zip(e, punkte))
+            if best is None or sse < best[2]:
+                best = (a, tau, sse)
+        tau += 0.5
+    if best is None or sse0 <= 0:
+        return None
+    a, tau, sse = best
+    erklaert = 1 - sse / sse0
+    deutlich = erklaert > 0.3 and abs(a) > max(2 * (rauschen or 0), 0.01)
+    return {"a_kg": _runde(a, 4), "tau_s": tau, "erklaert": _runde(erklaert, 3), "deutlich": deutlich}
+
+
 def _einschwingen(sitzungen, rauschen):
     lange = [s for s in sitzungen if s["dauer"] >= EINSCHWING_MIN_DAUER_S and s["n"] >= 12]
     if not lange:
@@ -156,6 +185,8 @@ def _einschwingen(sitzungen, rauschen):
     n_bins = EINSCHWING_MAX_S // EINSCHWING_BIN_S
     summen = [[] for _ in range(n_bins)]
     erste = []
+    punkte = []                  # (t seit Wecken, Abweichung) – nur mit „Zeit seit Wecken“ aus der Firmware
+    mit_wachzeit = 0
     for s in lange:
         grenze = s["start"] + s["dauer"] * 0.6
         ende = [kg for t, kg, _ in s["werte"] if t >= grenze]
@@ -163,10 +194,19 @@ def _einschwingen(sitzungen, rauschen):
             continue
         ziel = statistics.median(ende)
         erste.append(s["werte"][0][1] - ziel)
-        for t, kg, _ in s["werte"]:
-            i = int((t - s["start"]) // EINSCHWING_BIN_S)
+        # Zeit seit dem Wecken aus der Firmware, sonst seit Beginn der Wachphase in HA (erster Wert kommt erst nach dem WLAN)
+        wz = [z.get("t_wach") for _, _, z in s["werte"]]
+        nutze_wz = sum(x is not None for x in wz) >= 0.8 * len(wz) and wz[0] is not None and wz[0] < 60
+        mit_wachzeit += nutze_wz
+        for (t, kg, z), w in zip(s["werte"], wz):
+            tt = w if nutze_wz else t - s["start"]
+            if tt is None:
+                continue
+            i = int(tt // EINSCHWING_BIN_S)
             if 0 <= i < n_bins:
                 summen[i].append(kg - ziel)
+            if nutze_wz and tt <= EINSCHWING_MAX_S:
+                punkte.append((tt, kg - ziel))
     kurve = [{"t": i * EINSCHWING_BIN_S, "abw": _runde(statistics.mean(v), 4), "n": len(v)} if v else
              {"t": i * EINSCHWING_BIN_S, "abw": None, "n": 0} for i, v in enumerate(summen)]
     schwelle = max(2 * (rauschen or 0), 0.02)
@@ -176,8 +216,14 @@ def _einschwingen(sitzungen, rauschen):
         if all(abs(x["abw"]) <= schwelle for x in gueltig[i:]):
             einschwingzeit = k["t"]
             break
+    fit = _exp_fit(punkte, rauschen) if mit_wachzeit >= 2 else None
     return {
         "sitzungen": len(lange),
+        "mit_wachzeit": mit_wachzeit,
+        "modell": fit,
+        # Vorschlag für die Firmware (Einschwingkorrektur in g, Zeitkonstante in s); 0 g, wenn kein deutlicher Effekt
+        "vorschlag": ({"ein_korr": round(fit["a_kg"] * 1000) if fit["deutlich"] else 0, "ein_tau": fit["tau_s"]}
+                      if fit else None),
         "kurve": kurve,
         "schwelle_kg": _runde(schwelle, 4),
         "einschwingzeit_s": einschwingzeit,
@@ -270,19 +316,21 @@ def _einfluss(residuen, schluessel, einheit, min_spanne):
         return None
     _, b, r = fit
     return {"n": len(paare), "spanne": _runde(max(xs) - min(xs), 2), "steigung": _runde(b, 5), "r": _runde(r, 3), "einheit": einheit,
-            "effekt_kg": _runde(b * (max(xs) - min(xs)), 3)}
+            "effekt_kg": _runde(b * (max(xs) - min(xs)), 3), "mittel": _runde(sum(xs) / len(xs), 2)}
 
 
 def _kalibrierung(ereignisse, offset, faktor):
     refs = [e for e in ereignisse if e.get("typ") == "referenz" and e.get("wert") is not None and e.get("roh") is not None]
     if not refs:
         return None
+    temps = [e["temp"] for e in refs if e.get("temp") is not None]
     punkte = [{"ts": e["ts"], "kg": e["wert"], "roh": e["roh"],
                "gemessen_kg": _runde((e["roh"] - offset) / faktor, 3) if offset is not None and faktor else None,
                "n": e.get("n")} for e in refs]
     for p in punkte:
         p["fehler_kg"] = _runde(p["gemessen_kg"] - p["kg"], 3) if p["gemessen_kg"] is not None else None
-    erg = {"punkte": punkte, "offset_aktuell": offset, "faktor_aktuell": faktor}
+    erg = {"punkte": punkte, "offset_aktuell": offset, "faktor_aktuell": faktor,
+           "temp_mittel": _runde(sum(temps) / len(temps), 1) if temps else None}
     gewichte = {round(p["kg"], 3) for p in punkte}
     if len(gewichte) >= 2:
         fit = _linreg([p["kg"] for p in punkte], [p["roh"] for p in punkte], min_n=2)
@@ -333,7 +381,7 @@ def _ausduennen(punkte, max_n=600):
 # ------------------------------------------------------------------ Hauptfunktion
 def auswerten(rows, *, offset=None, faktor=None, leergewicht=None, utc_offset_s=0, jetzt=None):
     rows = sorted((z for z in rows if z.get("ts") is not None), key=lambda z: z["ts"])
-    ereignisse = [z for z in rows if z.get("typ") in ("referenz", "notiz", "flaschenwechsel")]
+    ereignisse = [z for z in rows if z.get("typ") in ("referenz", "notiz", "flaschenwechsel", "korrektur")]
     messungen = [z for z in rows if z.get("typ") == "messung"]
     umrechnung, faktor_eff = _kg_umrechnung(messungen, offset, faktor)
     sitzungen = sitzungen_bilden(rows, umrechnung)
@@ -374,6 +422,12 @@ def auswerten(rows, *, offset=None, faktor=None, leergewicht=None, utc_offset_s=
     residuen = [r for seg in segmente for r in _residuen(seg)]
     erg["tagesgang"] = _tagesgang(residuen, utc_offset_s)
     erg["einfluss_temperatur"] = _einfluss(residuen, "temp", "kg/K", 3.0)
+    t_e = erg["einfluss_temperatur"]
+    if t_e and t_e.get("steigung") is not None:
+        # Vorschlag für die Firmware; Bezugstemperatur = mittlere Temperatur, damit sich der Mittelwert nicht verschiebt.
+        # Erst ab deutlichem Zusammenhang, sonst 0 (kein Ausgleich).
+        deutlich = abs(t_e.get("r") or 0) >= 0.4 and abs(t_e["steigung"]) * 1000 >= 0.5
+        t_e["vorschlag"] = {"temp_k": round(t_e["steigung"] * 1000, 1) if deutlich else 0.0, "temp_ref": t_e["mittel"]}
     erg["einfluss_akku"] = _einfluss(residuen, "akku_v", "kg/V", 0.1)
     erg["streuung_residuen_kg"] = _runde(_mad_sigma([r for _, r, _ in residuen]), 4) if len(residuen) >= 10 else None
 
@@ -438,9 +492,14 @@ def empfehlungen(e):
             txt = (f"Der erste Wert nach dem Aufwachen liegt im Mittel {a * 1000:+.0f} g neben dem eingeschwungenen Wert "
                    f"(aus {ein['sitzungen']} langen Wachphasen).")
             if tz is not None:
-                txt += (f" Nach ca. {tz} s liegt die Abweichung unter {ein['schwelle_kg'] * 1000:.0f} g. Empfehlung: in der Firmware "
-                        f"vor der Messung ca. {max(tz, 5)} s warten oder die ersten Werte verwerfen. Kostet Akkulaufzeit – Kompromiss: Abweichung einmalig mit einem "
-                        "festen Korrekturwert ausgleichen.")
+                txt += f" Nach ca. {tz} s liegt die Abweichung unter {ein['schwelle_kg'] * 1000:.0f} g."
+            v = ein.get("vorschlag")
+            if v and v["ein_korr"]:
+                txt += (f" Die Waage kann das selbst ausgleichen: Einschwingkorrektur {v['ein_korr']:+d} g mit Zeitkonstante "
+                        f"{v['ein_tau']:g} s – im Panel unter Analyse → Einschwingen „In die Waage übernehmen“.")
+            elif not ein.get("mit_wachzeit"):
+                txt += (" Für einen Korrekturvorschlag braucht es die neue Firmware (Sensor „Zeit seit Wecken“) und ein paar "
+                        "Wachphasen von 2–3 Minuten.")
             tipp("warnung", "Einschwingen nach dem Aufwachen", txt)
         else:
             tipp("ok", "Kein Einschwingen nötig",
@@ -467,7 +526,8 @@ def empfehlungen(e):
     if temp and temp.get("steigung") is not None and abs(temp.get("r") or 0) > 0.5 and abs(temp["effekt_kg"]) > 0.05:
         tipp("warnung", "Temperatureinfluss",
              f"{temp['steigung'] * 1000:+.1f} g je °C (r = {temp['r']}), über {temp['spanne']} °C also {temp['effekt_kg'] * 1000:+.0f} g. "
-             "Eine Temperaturkompensation in der Firmware wäre sinnvoll (Korrektur = −Steigung × (T − 20 °C)).")
+             "Die Waage kann das ausgleichen: im Panel unter Analyse → Einflüsse „In die Waage übernehmen“. Dafür muss der "
+             "Temperatursensor auch in der Gerätedatei stehen (substitutions: temperatur_sensor).")
     akku = e.get("einfluss_akku")
     if akku and akku.get("steigung") is not None and abs(akku.get("r") or 0) > 0.5 and abs(akku["effekt_kg"]) > 0.05:
         tipp("warnung", "Einfluss der Akkuspannung",
@@ -492,7 +552,7 @@ def empfehlungen(e):
         if f24 is not None and abs(f24) > 0.1:
             tipp("warnung", "Kalibrierung weicht ab",
                  f"Bei voller 11-kg-Flasche (ca. 24 kg) zeigt die Waage {f24 * 1000:+.0f} g falsch. Mit dem größten Referenzgewicht "
-                 "neu kalibrieren (Knopf „Waage kalibrieren“) oder die vorgeschlagenen Werte übernehmen.")
+                 "neu kalibrieren (Knopf „Waage kalibrieren“) oder den Vorschlag im Reiter Kalibrierung übernehmen.")
         elif f24 is not None:
             tipp("ok", "Kalibrierung passt", f"Abweichung bei ca. 24 kg nur {f24 * 1000:+.0f} g.")
         lin = kal.get("linearitaet_kg")

@@ -18,12 +18,24 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 ### Hinzugefügt
 - ESPHome-Firmware der Waage unter `esphome/` (mit Schriften und Symbolen) und Gerätevorlagen je Display-Variante in
   `esphome/vorlagen/`, die sie als Remote Package aus diesem Repository laden – Update per „Install“ im ESPHome-Dashboard
+- Korrekturen in die Waage übernehmen: Kalibrierung (Nullpunkt, Faktor), Einschwingkorrektur und Temperaturausgleich aus der
+  Auswertung per Knopf in die Firmware schreiben; schläft die Waage, beim nächsten Aufwachen. Ereignis „Korrektur“ im Protokoll
+- Auswertung: Einschwingkurve über die Zeit seit dem Wecken (neuer Firmware-Sensor „Zeit seit Wecken“) mit angepasster
+  Exponentialkurve (Größe, Zeitkonstante); Vorschlag für Temperaturkoeffizient und Bezugstemperatur
+- Firmware: Einstellungen Einschwingkorrektur, Einschwingzeitkonstante, Temperaturkoeffizient, Bezugstemperatur; Temperatur aus
+  HA (`temperatur_sensor` in der Gerätedatei, ohne HA bis 3 h die letzte); Diagnose „Zeit seit Wecken“, „Korrektur“,
+  „Temperatur Ausgleich“; Webseite der Waage (`http://<IP>/`) zur Bedienung ohne Home Assistant
 
 ### Geändert
 - Firmware: Sensoren „Akku“ und „Akku Spannung“ heißen jetzt „Batterie“ und „Batterie Spannung“ (neue Entitäts-IDs
   `sensor.<gerät>_batterie…`); die Integration erkennt alte und neue Namen
+- Firmware: „Kalibrierung Nullpunkt/Faktor“ sind jetzt Einstellungen statt Sensoren (direkt eintragbar); die alten Sensoren beim
+  Gerät löschen
+- Auswertung rechnet mit dem Rohwert statt mit dem gemeldeten Gewicht, damit die Firmware-Korrekturen die Vorschläge nicht verfälschen;
+  Logdatei mit den Spalten `t_wach` und `korr` (alte Dateien werden beim Start umgestellt)
 
 ### Behoben
+- Firmware: ohne Home Assistant startet die Waage im Wartungs- bzw. USB-Betrieb nicht mehr alle 15 min neu (`api: reboot_timeout: 0s`)
 - Vorlagen holen die Firmware bei jedem Kompilieren neu (`refresh: 0s`); mit `1d` blieb ESPHome bis zu einen Tag beim alten Stand
 - Firmware: ohne Akku (USB-Betrieb) zeigt „Akku“ 100 % statt „unbekannt“, damit Akku-Warnungen in HA nicht anschlagen; neuer
   Sensor „USB-Betrieb“, das Panel zeigt dann „USB“

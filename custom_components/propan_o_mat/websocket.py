@@ -12,11 +12,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
 from .analyse import auswerten
-from .const import DOMAIN, VERSION, WACH_ENTITY
+from .const import DOMAIN, KORREKTUREN, VERSION, WACH_ENTITY
 
 
 def registrieren(hass: HomeAssistant) -> None:
-    for befehl in (ws_geraete, ws_auswertung, ws_ereignis, ws_referenz, ws_einstellungen, ws_import):
+    for befehl in (ws_geraete, ws_auswertung, ws_ereignis, ws_referenz, ws_einstellungen, ws_import, ws_korrektur):
         websocket_api.async_register_command(hass, befehl)
 
 
@@ -58,6 +58,7 @@ def ws_geraete(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
             "entitaeten": w.entitaeten,
             "datei": v.einstellungen["geraete"].get(w.schluessel, {}).get("datei"),
             "temp_entity": v.einstellungen["geraete"].get(w.schluessel, {}).get("temp_entity"),
+            "ausstehend": v.einstellungen["geraete"].get(w.schluessel, {}).get("ausstehend") or {},
         } for w in v.waagen.values()],
     })
 
@@ -164,3 +165,29 @@ async def ws_import(hass: HomeAssistant, connection, msg: dict[str, Any]) -> Non
         return
     n = await v.async_import(msg["geraet"], msg["tage"])
     connection.send_result(msg["id"], {"neu": n})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/korrektur",
+    vol.Required("geraet"): str,
+    vol.Required("werte"): {vol.In(KORREKTUREN): vol.Coerce(float)},
+    vol.Optional("notiz", default=""): vol.All(str, vol.Length(max=200)),
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_korrektur(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Korrekturen (Kalibrierung, Einschwingen, Temperatur) in die Waage schreiben – schläft sie, beim nächsten Aufwachen"""
+    v = _verwaltung(hass, connection, msg)
+    if v is None:
+        return
+    if not msg["werte"]:
+        connection.send_error(msg["id"], "leer", "Keine Werte")
+        return
+    w = v.waagen[msg["geraet"]]
+    fehlt = [r for r in msg["werte"] if r not in w.entitaeten]
+    if fehlt:
+        connection.send_error(msg["id"], "firmware_alt",
+                              "Die Firmware der Waage kennt diese Einstellungen noch nicht – bitte neue Firmware aufspielen.")
+        return
+    erg = await v.async_korrektur(msg["geraet"], msg["werte"], msg["notiz"] or None)
+    connection.send_result(msg["id"], erg)

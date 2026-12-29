@@ -46,6 +46,10 @@ input_boolean:
 - **Kalibrierhilfe:** Bekannte Gewichte auflegen und „Referenz erfassen“ – ab zwei Gewichten (z. B. 0 und 10 kg) schlägt das Panel
   Nullpunkt und Faktor vor und zeigt den Fehler bei voller Flasche, ab drei auch die Linearität. Die Knöpfe „Waage nullen“ und
   „Waage kalibrieren“ der Firmware lassen sich direkt drücken.
+- **Korrekturen in die Waage übernehmen:** Kalibrierung, Einschwingkorrektur (Größe und Zeitkonstante) und Temperaturausgleich
+  (g/K, Bezugstemperatur) schlägt die Auswertung vor; „In die Waage übernehmen“ schreibt sie in die Firmware. Schläft die Waage,
+  merkt sich die Integration die Werte und schreibt sie beim nächsten Aufwachen. Die Waage rechnet danach selbst – Display und
+  Messwerte sind korrigiert, auch ohne Home Assistant. Die Auswertung rechnet mit dem Rohwert, die Vorschläge sind also absolute Werte.
 
 | Analyse | Kalibrierung | Protokoll | Handy |
 |:---:|:---:|:---:|:---:|
@@ -88,7 +92,8 @@ packages:
 ## Für eine gute Auswertung
 
 - Ein paar Mal „Waage wach halten“ für 2–3 Minuten einschalten, am besten nach längerem Schlaf – daraus entsteht die Einschwingkurve.
-- Unter *Protokoll → Einstellungen* einen Temperatursensor am Aufstellort wählen.
+- Unter *Protokoll → Einstellungen* einen Temperatursensor am Aufstellort wählen – und denselben Sensor in der Gerätedatei der
+  Waage eintragen (`substitutions: temperatur_sensor: sensor.…`), damit die Waage den Temperaturausgleich selbst rechnen kann.
 - Mit 2–3 bekannten Gewichten (0 kg und 5–15 kg) Referenzen erfassen.
 - Änderungen an der Waage als Notiz eintragen (z. B. „Platte nachgezogen“) – sie erscheinen als Markierung im Verlauf.
 

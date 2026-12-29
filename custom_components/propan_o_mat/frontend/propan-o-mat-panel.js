@@ -104,6 +104,9 @@ textarea{width:100%;min-height:70px;resize:vertical}
 .toggle.on .sw{background:var(--green)}.toggle.on .sw:after{left:21px}
 .toggle b{font-size:15px;font-weight:600;display:block}.toggle em{font-style:normal;font-size:12.5px;color:var(--muted)}
 .note{font-size:13px;color:var(--muted);line-height:1.5;margin:10px 0 0}
+.korr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:14px 16px;border-radius:20px;background:rgba(56,189,248,.06);border:1px solid rgba(56,189,248,.22)}
+.korr .kt{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+.korr .kw{font-size:15px;line-height:1.55}.korr .kw b{color:var(--cyan)}.korr .kw em{font-style:normal;color:var(--gold)}
 .note b{color:var(--text)}
 .steps{margin:0;padding-left:20px;font-size:14px;line-height:1.6;color:rgba(243,245,249,.82)}
 .empty{color:var(--dim);font-size:14px;padding:12px 2px}
@@ -504,6 +507,11 @@ class PropanOMatPanel extends HTMLElement {
             ${this._tile("Schlimmster", `${g(ein.erster_wert_abw_max_kg)}<small>g</small>`, "größte Abweichung")}
             ${this._tile("Ruhig nach", ein.einschwingzeit_s == null ? "–" : `${ein.einschwingzeit_s}<small>s</small>`, "innerhalb Toleranz", "c-cyan")}
           </div>` : ""}
+          ${this._korrBox("Einschwingkorrektur",
+            this._wert("ein_korr") === null ? "–" : `${num(this._wert("ein_korr"), 0)} g · Zeitkonstante ${num(this._wert("ein_tau"), 1)} s`,
+            ein?.vorschlag ? `${num(ein.vorschlag.ein_korr, 0)} g · Zeitkonstante ${num(ein.vorschlag.ein_tau, 1)} s` :
+              (ein ? "noch keiner – braucht die neue Firmware (Zeit seit Wecken) und 2–3 Wachphasen ≥ 40 s" : ""),
+            ein?.vorschlag || null, "Einschwingkorrektur")}
         </div>
         <div class="panel">
           <div class="hd"><div class="ttl">Alle Messwerte</div><div class="lbl">${num((d.rohverlauf || []).length, 0)} Punkte</div></div>
@@ -533,6 +541,14 @@ class PropanOMatPanel extends HTMLElement {
             ${this._tile("Streuung Tag", d.streuung_residuen_kg == null ? "–" : `± ${g(d.streuung_residuen_kg)}<small>g</small>`, "um das Tagesmittel")}
           </div>
           ${this._geraet.temp_entity ? "" : `<p class="note">Für den Temperatureinfluss unter <b>Protokoll → Einstellungen</b> einen Temperatursensor am Aufstellort wählen.</p>`}
+          ${this._korrBox("Temperaturausgleich",
+            this._wert("temp_k") === null ? "–" : `${num(this._wert("temp_k"), 1)} g/K · Bezug ${num(this._wert("temp_ref"), 1)} °C`
+              + (this._wert("temp_fw") === null ? ` · <span class="c-orange">Waage bekommt keine Temperatur</span>` : ` · jetzt ${num(this._wert("temp_fw"), 1)} °C`),
+            d.einfluss_temperatur?.vorschlag ? `${num(d.einfluss_temperatur.vorschlag.temp_k, 1)} g/K · Bezug ${num(d.einfluss_temperatur.vorschlag.temp_ref, 1)} °C` : "",
+            d.einfluss_temperatur?.vorschlag || null, "Temperaturausgleich")}
+          <p class="note">Die Waage holt die Temperatur selbst aus HA: in der Gerätedatei unter <code>substitutions</code>
+            <code>temperatur_sensor: ${esc(this._geraet.temp_entity || "sensor.…")}</code> eintragen und neu aufspielen. Ohne HA misst sie bis 3 h mit der
+            zuletzt empfangenen Temperatur, danach ohne Ausgleich.</p>
         </div>
         <div class="panel">
           <div class="hd"><div class="ttl">Alle Empfehlungen</div></div>
@@ -588,6 +604,20 @@ class PropanOMatPanel extends HTMLElement {
     </div>`;
   }
 
+  /* Kasten „Korrektur in der Waage“: jetziger Wert, Vorschlag, Knopf zum Übernehmen */
+  _korrBox(titel, aktuell, vorschlagText, werte, notiz) {
+    const ent = this._geraet.entitaeten, offen = this._geraet.ausstehend || {};
+    const fehlt = werte ? Object.keys(werte).filter((r) => !ent[r]) : [];
+    const wartet = werte && Object.keys(werte).some((r) => r in offen);
+    let knopf = "";
+    if (fehlt.length) knopf = `<span class="note" style="margin:0">Neue Firmware nötig</span>`;
+    else if (werte) knopf = `<button class="btn" data-act="korrektur" data-werte='${esc(JSON.stringify(werte))}' data-notiz="${esc(notiz)}">
+      <ha-icon icon="mdi:upload"></ha-icon>In die Waage übernehmen</button>`;
+    return `<div class="korr"><div><div class="kt">${titel}</div><div class="kw">In der Waage: <b>${aktuell}</b>
+      ${vorschlagText ? `<br>Vorschlag: <em>${vorschlagText}</em>` : ""}
+      ${wartet ? `<br><span class="c-orange">Wartet auf das nächste Aufwachen der Waage</span>` : ""}</div></div>${knopf}</div>`;
+  }
+
   _kalErgebnis(k) {
     const vorschlag = k.faktor_vorschlag != null;
     return `${k.fehler_bei_24kg != null ? `<div class="empf ${Math.abs(k.fehler_bei_24kg) > 0.1 ? "warnung" : ""}"><div class="k">Fehler bei voller Flasche (24 kg)</div>
@@ -598,12 +628,18 @@ class PropanOMatPanel extends HTMLElement {
         ${this._tile("Linearität", k.linearitaet_kg != null ? `± ${g(k.linearitaet_kg)}<small>g</small>` : "–", k.r != null ? `r = ${num(k.r, 5)}` : "", (k.linearitaet_kg ?? 0) > 0.1 ? "c-orange" : "c-green")}
       </div>` : ""}
       ${k.hinweis ? `<p class="note">${esc(k.hinweis)}</p>` : ""}
+      ${vorschlag && k.offset_vorschlag != null && k.plausibel !== false ? this._korrBox("Kalibrierung",
+        `Nullpunkt ${this._wert("offset") === null ? "–" : num(this._wert("offset"), 0)} · Faktor ${this._wert("faktor") === null ? "–" : num(this._wert("faktor"), 1)}`,
+        `Nullpunkt ${num(k.offset_vorschlag, 0)} · Faktor ${num(k.faktor_vorschlag, 1)}${k.temp_mittel != null ? ` · Bezugstemperatur ${num(k.temp_mittel, 1)} °C` : ""}`,
+        Object.assign({ offset: k.offset_vorschlag, faktor: k.faktor_vorschlag }, k.temp_mittel != null ? { temp_ref: k.temp_mittel } : {}),
+        "Kalibrierung aus Referenzen") + "<div style='height:14px'></div>" : ""}
       <div class="tab-wrap"><table><thead><tr><th>Zeit</th><th>Soll</th><th>Rohwert</th><th>Gemessen</th><th>Fehler</th><th>Werte</th></tr></thead><tbody>
       ${k.punkte.map((p) => `<tr><td>${zeit(p.ts)}</td><td>${num(p.kg, 2)} kg</td><td>${num(p.roh, 0)}</td><td>${p.gemessen_kg == null ? "–" : num(p.gemessen_kg, 3) + " kg"}</td>
         <td class="${Math.abs(p.fehler_kg ?? 0) > 0.05 ? "c-orange" : "c-green"}">${p.fehler_kg == null ? "–" : (p.fehler_kg > 0 ? "+" : "") + g(p.fehler_kg) + " g"}</td><td>${p.n ?? "–"}</td></tr>`).join("")}
       </tbody></table></div>
-      <p class="note">Die Firmware nimmt Nullpunkt und Faktor nur über „Waage nullen“ und „Waage kalibrieren“ an. Für die beste Genauigkeit mit dem
-        <b>größten</b> Referenzgewicht kalibrieren (5–15 kg statt 1 kg). Referenzen mit falschem Gewicht im Protokoll (CSV) löschen.</p>`;
+      <p class="note">„In die Waage übernehmen“ schreibt Nullpunkt und Faktor aus allen Referenzen in die Waage (schläft sie, beim nächsten Aufwachen).
+        Alternativ „Waage nullen“ und „Waage kalibrieren“ mit dem <b>größten</b> Referenzgewicht (5–15 kg statt 1 kg). Referenzen mit falschem Gewicht
+        im Protokoll (CSV) löschen.</p>`;
   }
 
   /* ---------- Reiter: Protokoll */
@@ -612,7 +648,7 @@ class PropanOMatPanel extends HTMLElement {
     const temps = Object.values(this._hass.states).filter((s) => s.attributes?.device_class === "temperature" && s.entity_id.startsWith("sensor."))
       .sort((a, b) => (a.attributes.friendly_name || "").localeCompare(b.attributes.friendly_name || ""));
     const ev = d.ereignisse || [];
-    const typen = { referenz: ["Referenz", "c-gold"], notiz: ["Notiz", "c-violet"], flaschenwechsel: ["Flaschenwechsel", "c-green"] };
+    const typen = { referenz: ["Referenz", "c-gold"], notiz: ["Notiz", "c-violet"], flaschenwechsel: ["Flaschenwechsel", "c-green"], korrektur: ["Korrektur", "c-cyan"] };
     return `<div class="grid two">
       <div class="col">
         <div class="panel">
@@ -725,6 +761,14 @@ class PropanOMatPanel extends HTMLElement {
         }
         await this._hass.callService("button", "press", { entity_id: eid });
         this._meldung("Befehl an die Waage gesendet");
+        break;
+      }
+      case "korrektur": {
+        const werte = JSON.parse(el.dataset.werte);
+        if (!confirm(`${el.dataset.notiz} in die Waage schreiben?\n${Object.entries(werte).map(([k, v]) => `${k} = ${v}`).join("\n")}`)) return;
+        const r = await this._ws({ type: "propan_o_mat/korrektur", geraet: id, werte, notiz: el.dataset.notiz },
+          (x) => (Object.keys(x.ausstehend || {}).length ? "Gespeichert – wird beim nächsten Aufwachen der Waage übertragen" : "In die Waage geschrieben"));
+        if (r) await this._geraeteLaden();
         break;
       }
       case "notiz": {

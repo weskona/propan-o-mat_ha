@@ -15,6 +15,9 @@ substitutions:
   name: gasflaschenwaage
   friendly: PROPAN-O-MAT
   sleep_normal: 30min            # Messintervall
+  # Temperatursensor am Aufstellort in Home Assistant (für den Temperaturausgleich, optional). Ohne HA oder ohne diesen
+  # Sensor misst die Waage ohne Temperaturausgleich; Einschwing- und Kalibrierkorrektur wirken immer.
+  temperatur_sensor: sensor.gasflaschenwaage_temperatur
   sleep_akku_leer: 6h
   log_level: INFO
   epd_model: 2.90inv2-r2         # Display-Variante, wird von gasflaschenwaage-*.yaml überschrieben
@@ -81,9 +84,17 @@ logger:
 
 api:
   id: ha_api
+  reboot_timeout: 0s           # ohne HA nicht alle 15 min neu starten (Wartungsmodus/USB-Betrieb ohne Home Assistant)
 
 ota:
   - platform: esphome
+
+# Bedienung ohne Home Assistant: im Browser http://<IP der Waage>/ (nur solange die Waage wach ist – Wartungsmodus:
+# WAKE 3 s halten). Alle Einstellungen, Korrekturen und Knöpfe wie in HA, die Seite kommt aus der Firmware (kein Internet nötig).
+web_server:
+  port: 80
+  version: 3
+  local: true
 
 wifi:
   ssid: ${wifi_ssid}            # aus der Gerätedatei (dort !secret) – Remote Packages dürfen kein !secret enthalten
@@ -167,6 +178,106 @@ number:
     restore_value: true
     initial_value: 10
 
+  # ---- Kalibrierung (Rohwert = Nullpunkt + Faktor × kg) – von den Knöpfen gesetzt, hier direkt änderbar
+  #      (z. B. Vorschlag aus dem HA-Panel PROPAN-O-MAT aus mehreren Referenzgewichten übernehmen)
+  - platform: template
+    name: "Kalibrierung Nullpunkt"
+    id: kal_nullpunkt
+    icon: mdi:numeric-0-box-outline
+    entity_category: config
+    mode: box
+    min_value: -8388608
+    max_value: 8388607
+    step: 1
+    update_interval: 60s
+    lambda: return id(cal_offset);
+    set_action:
+      - lambda: id(cal_offset) = x;
+      - component.update: kal_nullpunkt
+      - component.update: gewicht_roh
+  - platform: template
+    name: "Kalibrierung Faktor"
+    id: kal_faktor
+    icon: mdi:scale-balance
+    entity_category: config
+    mode: box
+    min_value: -1000000
+    max_value: 1000000
+    step: 0.1
+    unit_of_measurement: "/kg"
+    update_interval: 60s
+    lambda: return id(cal_scale);
+    set_action:
+      - lambda: if (fabsf(x) >= 1) id(cal_scale) = x;
+      - component.update: kal_faktor
+      - component.update: gewicht_roh
+
+  # ---- Korrekturen (im Gerät gespeichert, wirken auch ohne Home Assistant; Vorschläge liefert das HA-Panel)
+  # Einschwingen: Nach dem Wecken laufen HX711 und Wägezellen noch weg. Abgezogen wird
+  #   Einschwingkorrektur × e^(−t / Zeitkonstante), t = Sekunden seit dem Wecken (Mitte des Medianfensters).
+  - platform: template
+    name: "Einschwingkorrektur"
+    id: ein_korr
+    icon: mdi:chart-bell-curve-cumulative
+    entity_category: config
+    mode: box
+    min_value: -500
+    max_value: 500
+    step: 1
+    unit_of_measurement: g
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    on_value:
+      - component.update: gewicht_roh
+  - platform: template
+    name: "Einschwingzeitkonstante"
+    id: ein_tau
+    icon: mdi:timer-sand
+    entity_category: config
+    mode: box
+    min_value: 1
+    max_value: 120
+    step: 0.5
+    unit_of_measurement: s
+    optimistic: true
+    restore_value: true
+    initial_value: 10
+    on_value:
+      - component.update: gewicht_roh
+  # Temperatur: abgezogen wird Temperaturkoeffizient × (Temperatur − Bezugstemperatur). Temperatur aus HA
+  # (${temperatur_sensor}); ohne HA/WLAN gilt bis 3 h lang die zuletzt empfangene, danach kein Ausgleich.
+  - platform: template
+    name: "Temperaturkoeffizient"
+    id: temp_k
+    icon: mdi:thermometer-lines
+    entity_category: config
+    mode: box
+    min_value: -100
+    max_value: 100
+    step: 0.1
+    unit_of_measurement: g/K
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    on_value:
+      - component.update: gewicht_roh
+  - platform: template
+    name: "Bezugstemperatur"             # Temperatur, bei der die Kalibrierung gilt („Waage nullen“ setzt sie)
+    id: temp_ref
+    icon: mdi:thermometer-check
+    entity_category: config
+    mode: box
+    min_value: -40
+    max_value: 60
+    step: 0.1
+    unit_of_measurement: °C
+    optimistic: true
+    restore_value: true
+    initial_value: 15
+    on_value:
+      - component.update: gewicht_roh
+
 # ---------------------------------------------------------------- Knöpfe (nur bei wacher Waage wirksam)
 button:
   - platform: template
@@ -180,6 +291,12 @@ button:
           if (isnan(r)) { ESP_LOGW("kal", "Kein Rohwert – Waage wach?"); return; }
           id(cal_offset) = r;
           ESP_LOGI("kal", "Nullpunkt gesetzt: %.0f", r);
+          // Temperatur beim Nullen = Bezugstemperatur des Temperaturausgleichs (sonst verschöbe er den Nullpunkt)
+          if (!isnan(id(temp_genutzt))) {
+            auto c = id(temp_ref).make_call(); c.set_value(id(temp_genutzt)); c.perform();
+            ESP_LOGI("kal", "Bezugstemperatur: %.1f °C", id(temp_genutzt));
+          }
+      - component.update: kal_nullpunkt
       - component.update: gewicht_roh
   - platform: template
     name: "Waage kalibrieren (Kalibriergewicht aufgelegt)"
@@ -191,8 +308,10 @@ button:
           float r = id(waage_roh).state, kg = id(kal_gewicht).state;
           float d = r - id(cal_offset);
           if (isnan(r) || kg <= 0 || fabsf(d) < 1000) { ESP_LOGW("kal", "Kalibrieren abgebrochen (Rohwert %.0f, Differenz %.0f)", r, d); return; }
-          id(cal_scale) = d / kg;            // negatives Vorzeichen = A+/A- vertauscht, wird so mit korrigiert
+          // Faktor so, dass das korrigierte Gewicht (Einschwingen, Temperatur) dem Kalibriergewicht entspricht
+          id(cal_scale) = d / (kg + id(korrektur_kg));   // negatives Vorzeichen = A+/A- vertauscht, wird so mit korrigiert
           ESP_LOGI("kal", "Faktor gesetzt: %.1f Rohwert/kg", id(cal_scale));
+      - component.update: kal_faktor
       - component.update: gewicht_roh
   - platform: template
     name: "Neue Flasche"
@@ -340,6 +459,18 @@ globals:
     type: float
     restore_value: true
     initial_value: "0"
+  - id: roh_zeit_ms            # millis() beim letzten Rohwert (für die Einschwingkorrektur)
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: korrektur_kg           # zuletzt abgezogene Korrektur (Einschwingen + Temperatur)
+    type: float
+    restore_value: false
+    initial_value: "0"
+  - id: temp_genutzt           # Temperatur der letzten Gewichtsberechnung (NAN = keine)
+    type: float
+    restore_value: false
+    initial_value: "NAN"
   - id: cal_offset             # Kalibrierung: Rohwert ohne Last
     type: float
     restore_value: true
@@ -387,6 +518,25 @@ sensor:
           send_every: 7
           send_first_at: 7
     on_value:
+      - lambda: id(roh_zeit_ms) = millis();
+      - component.update: zeit_seit_wecken
+      - component.update: gewicht_roh
+
+  - platform: template                 # Alter des Rohwerts seit dem Wecken – das HA-Panel misst damit das Einschwingen
+    id: zeit_seit_wecken
+    name: "Zeit seit Wecken"
+    icon: mdi:timer-outline
+    unit_of_measurement: s
+    entity_category: diagnostic
+    accuracy_decimals: 1
+    update_interval: never
+    lambda: return id(roh_zeit_ms) / 1000.0f - 1.2f;   // Mitte des Medianfensters (7 × 0,4 s)
+
+  - platform: homeassistant            # Temperatur am Aufstellort (optional, siehe substitutions)
+    id: temp_ha
+    entity_id: ${temperatur_sensor}
+    internal: true
+    on_value:
       - component.update: gewicht_roh
 
   - platform: template
@@ -401,24 +551,52 @@ sensor:
     lambda: |-
       float r = id(waage_roh).state;
       if (isnan(r) || fabsf(id(cal_scale)) < 1) return NAN;
-      return (r - id(cal_offset)) / id(cal_scale);
+      float kg = (r - id(cal_offset)) / id(cal_scale);
+      // Einschwingen nach dem Wecken
+      float korr = 0;
+      float t = id(roh_zeit_ms) / 1000.0f - 1.2f;
+      float a = id(ein_korr).state, tau = id(ein_tau).state;
+      if (!isnan(a) && a != 0 && !isnan(tau) && tau > 0 && t >= 0) korr += a / 1000.0f * expf(-t / tau);
+      // Temperatur: aktuelle aus HA, sonst bis 3 h die zuletzt empfangene (im RTC-Speicher, übersteht den Tiefschlaf)
+      static RTC_DATA_ATTR float t_letzt = NAN;
+      static RTC_DATA_ATTR uint32_t t_letzt_zeit = 0;
+      float temp = id(temp_ha).state;
+      auto jetzt = id(uhr).now();
+      if (!isnan(temp)) {
+        t_letzt = temp;
+        if (jetzt.is_valid()) t_letzt_zeit = jetzt.timestamp;
+      } else if (!isnan(t_letzt) && jetzt.is_valid() && t_letzt_zeit > 0 && jetzt.timestamp - t_letzt_zeit < 3 * 3600) {
+        temp = t_letzt;
+      }
+      id(temp_genutzt) = temp;
+      float k = id(temp_k).state, tref = id(temp_ref).state;
+      if (!isnan(temp) && !isnan(k) && k != 0 && !isnan(tref)) korr += k / 1000.0f * (temp - tref);
+      id(korrektur_kg) = korr;
+      return kg - korr;
     on_value:                  # bei wacher Waage laufend aktualisieren
       - component.update: gas_kg
       - component.update: gas_pct
+      - component.update: korrektur
+      - component.update: temp_ausgleich
 
-  - platform: template
-    name: "Kalibrierung Nullpunkt"
+  - platform: template                 # was vom Gewicht abgezogen wurde (Einschwingen + Temperatur)
+    name: "Korrektur"
+    icon: mdi:delta
+    unit_of_measurement: g
     entity_category: diagnostic
     accuracy_decimals: 0
-    update_interval: 60s
-    lambda: return id(cal_offset);
-  - platform: template
-    name: "Kalibrierung Faktor"
-    unit_of_measurement: "/kg"
+    update_interval: never
+    lambda: return id(korrektur_kg) * 1000.0f;
+    id: korrektur
+  - platform: template                 # Temperatur, mit der korrigiert wurde (leer = kein Temperaturausgleich)
+    name: "Temperatur Ausgleich"
+    id: temp_ausgleich
+    device_class: temperature
+    unit_of_measurement: °C
     entity_category: diagnostic
     accuracy_decimals: 1
-    update_interval: 60s
-    lambda: return id(cal_scale);
+    update_interval: never
+    lambda: return id(temp_genutzt);
 
   - platform: template
     id: gas_kg
@@ -643,6 +821,20 @@ script:
             - logger.log:
                 level: WARN
                 format: "Kein WLAN – Messung nur aufs Display, ohne neue Uhrzeit und ohne HA"
+      # Mit HA: kurz auf die Temperatur warten, dann das Gewicht mit Temperaturausgleich neu rechnen
+      - if:
+          condition:
+            wifi.connected:
+          then:
+            - wait_until:
+                condition:
+                  api.connected:
+                timeout: 6s
+            - wait_until:
+                condition:
+                  lambda: return !isnan(id(temp_ha).state);
+                timeout: 2s
+      - component.update: gewicht_roh
       - lambda: |-
           // Verbrauch: höchstens alle 6 h neu rechnen (schont den Flash), Flaschenwechsel erkennen
           float kg = id(gas_kg).state;
@@ -662,14 +854,6 @@ script:
           }
       - component.update: verbrauch
       - component.update: reichweite
-      - if:
-          condition:
-            wifi.connected:
-          then:
-            - wait_until:
-                condition:
-                  api.connected:
-                timeout: 6s
       - component.update: wlan_dbm
       - component.update: zuletzt
       - script.execute: epd_zeichnen       # zeichnen und warten, bis der Refresh fertig ist

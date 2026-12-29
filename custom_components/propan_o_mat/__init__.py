@@ -28,7 +28,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from . import protokoll
-from .const import CONF_AUFBEWAHRUNG, DOMAIN, PROTOKOLL_WERTE, STANDARD_AUFBEWAHRUNG
+from .const import CONF_AUFBEWAHRUNG, DOMAIN, KORREKTUREN, PROTOKOLL_WERTE, STANDARD_AUFBEWAHRUNG
 from .geraete import Waage, finde_waagen
 
 _LOGGER = logging.getLogger(__name__)
@@ -141,6 +141,9 @@ class Verwaltung:
         if eid == w.entitaeten.get("online"):
             if neu.state in ("on", "off") and (alt is None or alt.state != neu.state):
                 self._schreiben(schluessel, {"ts": neu.last_changed.timestamp(), "typ": "wach" if neu.state == "on" else "schlaf"})
+                if neu.state == "on" and self.einstellungen["geraete"].get(schluessel, {}).get("ausstehend"):
+                    # Waage ist aufgewacht: ausstehende Korrekturen jetzt schreiben (Entitäten brauchen einen Moment)
+                    async_call_later(self.hass, 3, partial(self._korrektur_spaeter, schluessel))
             return
         roh = _zahl(neu)
         if roh is None:
@@ -158,7 +161,7 @@ class Verwaltung:
             for spalte, rolle in PROTOKOLL_WERTE.items():
                 if spalte != "roh" and rolle in w.entitaeten:
                     zeile[spalte] = _zahl(self.hass.states.get(w.entitaeten[rolle]))
-            temp = self.einstellungen["geraete"].get(schluessel, {}).get("temp_entity")
+            temp = self.einstellungen["geraete"].get(schluessel, {}).get("temp_entity") or w.entitaeten.get("temp_fw")
             if temp:
                 zeile["temp"] = _zahl(self.hass.states.get(temp))
             self._schreiben(schluessel, zeile)
@@ -186,6 +189,50 @@ class Verwaltung:
         async with sperre:
             return await self.hass.async_add_executor_job(protokoll.lese_csv, self.pfad(schluessel), seit)
 
+    # -------------------------------------------------------------- Korrekturen in die Waage schreiben
+    async def async_korrektur(self, schluessel: str, werte: dict[str, float], notiz: str | None = None) -> dict:
+        """Werte (Rolle -> Zahl) vormerken und sofort schreiben, falls die Waage wach ist – sonst beim nächsten Aufwachen."""
+        g = self.einstellungen["geraete"].setdefault(schluessel, {})
+        g.setdefault("ausstehend", {}).update({r: float(x) for r, x in werte.items() if r in KORREKTUREN})
+        await self.store.async_save(self.einstellungen)
+        text = ", ".join(f"{r}={x:g}" for r, x in werte.items())
+        await self.async_ereignis(schluessel, {"typ": "korrektur", "notiz": (notiz + ": " if notiz else "") + text})
+        return await self.async_korrektur_anwenden(schluessel)
+
+    @callback
+    def _korrektur_spaeter(self, schluessel: str, _now) -> None:
+        self.hass.async_create_task(self.async_korrektur_anwenden(schluessel))
+
+    async def async_korrektur_anwenden(self, schluessel: str) -> dict:
+        g = self.einstellungen["geraete"].get(schluessel, {})
+        offen = g.get("ausstehend") or {}
+        w = self.waagen.get(schluessel)
+        geschrieben, fehlt = [], []
+        if w:
+            # Nullpunkt vor Faktor, Bezugstemperatur vor Koeffizient – die Firmware rechnet nach jedem Wert neu
+            for rolle in [r for r in KORREKTUREN if r in offen]:
+                eid = w.entitaeten.get(rolle)
+                if not eid:
+                    fehlt.append(rolle)
+                    continue
+                st = self.hass.states.get(eid)
+                if st is None or st.state in ("unavailable", "unknown"):
+                    continue                              # Waage schläft – beim nächsten Aufwachen
+                try:
+                    await self.hass.services.async_call("number", "set_value", {"entity_id": eid, "value": offen[rolle]},
+                                                        blocking=True)
+                except Exception as err:                  # noqa: BLE001 – Waage kann mitten im Schreiben einschlafen
+                    _LOGGER.warning("PROPAN-O-MAT: %s nicht geschrieben: %s", eid, err)
+                    continue
+                geschrieben.append(rolle)
+        for rolle in geschrieben + fehlt:
+            offen.pop(rolle, None)
+        if geschrieben or fehlt:
+            await self.store.async_save(self.einstellungen)
+        if geschrieben:
+            _LOGGER.info("PROPAN-O-MAT: Korrekturen geschrieben: %s", ", ".join(geschrieben))
+        return {"geschrieben": geschrieben, "fehlt": fehlt, "ausstehend": dict(offen)}
+
     # -------------------------------------------------------------- Import aus dem Recorder
     async def async_import(self, schluessel: str, tage: float) -> int:
         from homeassistant.components.recorder import get_instance, history
@@ -195,8 +242,9 @@ class Verwaltung:
             return 0
         ende = dt_util.utcnow()
         start = ende - timedelta(days=tage)
-        ids = {r: w.entitaeten[r] for r in ("roh", "brutto", "rest", "akku_v", "wlan", "online") if r in w.entitaeten}
-        temp = self.einstellungen["geraete"].get(schluessel, {}).get("temp_entity")
+        ids = {r: w.entitaeten[r] for r in ("roh", "brutto", "rest", "akku_v", "wlan", "t_wach", "korrektur", "online")
+               if r in w.entitaeten}
+        temp = self.einstellungen["geraete"].get(schluessel, {}).get("temp_entity") or w.entitaeten.get("temp_fw")
         if temp:
             ids["temp"] = temp
         daten = await get_instance(self.hass).async_add_executor_job(
@@ -229,8 +277,9 @@ class Verwaltung:
                 continue
             ts = st.last_updated.timestamp()
             z = {"ts": ts, "typ": "messung", "roh": roh}
-            for spalte in ("brutto", "rest", "akku_v", "wlan", "temp"):
+            for spalte in ("brutto", "rest", "akku_v", "wlan", "temp", "t_wach"):
                 z[spalte] = wert_zu(spalte, ts)
+            z["korr"] = wert_zu("korrektur", ts)
             zeilen.append(z)
         letzter = None
         for st in daten.get(ids.get("online", ""), []):
