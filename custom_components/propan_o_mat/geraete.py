@@ -1,7 +1,7 @@
 """Findet PROPAN-O-MAT-Waagen in Home Assistant.
 
-Automatisch ist eine Waage jedes Gerät mit einem Sensor „Waage Rohwert“ (ESPHome-Firmware gasflaschenwaage.yaml). Im Panel
-unter Einstellungen lassen sich die Waagen auch von Hand wählen (Liste von Geräte-IDs, siehe kandidaten()). Die übrigen
+Welche Geräte Waagen sind, wählt man im Panel unter Einstellungen (Liste von Geräte-IDs, Auswahl aus den ESPHome-Geräten, siehe
+kandidaten()). Automatisch gesucht wird nur einmal beim ersten Start (erstauswahl), damit bestehende Waagen erhalten bleiben. Die übrigen
 Entitäten werden über ihren Namen aus der Firmware zugeordnet. Entitäten ohne Gerät (z. B. Vorlagen zum Testen) werden über
 den Präfix der Entitäts-ID gruppiert: sensor.<präfix>_waage_rohwert, sensor.<präfix>_gas_restmenge, …
 """
@@ -70,7 +70,7 @@ def _ist_roh(e) -> bool:
 
 
 def _auto_geraete(hass: HomeAssistant) -> set[str]:
-    """device_ids aller Geräte mit „Waage Rohwert“"""
+    """device_ids aller Geräte mit „Waage Rohwert“ (nur für erstauswahl)"""
     return {e.device_id for e in list(er.async_get(hass).entities.values())
             if e.device_id and e.domain == "sensor" and _ist_roh(e)}
 
@@ -79,29 +79,38 @@ def _geraetename(dev) -> str:
     return (dev.name_by_user or dev.name or "PROPAN-O-MAT") if dev else "PROPAN-O-MAT"
 
 
-def kandidaten(hass: HomeAssistant) -> list[dict]:
-    """Geräte, die im Panel als Waage gewählt werden können: alle ESPHome-Geräte und alle mit „Waage Rohwert“."""
+def erstauswahl(hass: HomeAssistant) -> list[str]:
+    """Einmalig beim ersten Start: bisher automatisch gefundene Waagen als Auswahl übernehmen"""
+    return sorted(_auto_geraete(hass)) + [w.schluessel for w in _praefix_waagen(hass, set())]
+
+
+def kandidaten(hass: HomeAssistant, auswahl: list[str] | None = None) -> list[dict]:
+    """Geräte für die Auswahl im Panel: alle ESPHome-Geräte (dazu gewählte, auch wenn sie nicht von ESPHome sind).
+    „rohwert“ = Gerät hat den Sensor „Waage Rohwert“, ist also sehr wahrscheinlich eine PROPAN-O-MAT."""
     dev_reg = dr.async_get(hass)
-    auto = _auto_geraete(hass)
+    ent_reg = er.async_get(hass)
+    gewaehlt = set(auswahl or [])
     esphome = {e.entry_id for e in hass.config_entries.async_entries("esphome")}
     liste = []
     for dev in list(dev_reg.devices.values()):
-        if dev.id in auto or (dev.config_entries & esphome):
-            liste.append({"id": dev.id, "name": _geraetename(dev), "auto": dev.id in auto,
-                          "modell": " ".join(x for x in (dev.manufacturer, dev.model) if x) or None})
+        if not (dev.config_entries & esphome) and dev.id not in gewaehlt:
+            continue
+        rohwert = any(e.domain == "sensor" and _ist_roh(e) for e in er.async_entries_for_device(ent_reg, dev.id))
+        liste.append({"id": dev.id, "name": _geraetename(dev), "rohwert": rohwert,
+                      "modell": " ".join(x for x in (dev.manufacturer, dev.model) if x) or None})
     for w in _praefix_waagen(hass, set()):
-        liste.append({"id": w.schluessel, "name": w.name, "auto": True, "modell": "Entitäten ohne Gerät"})
-    return sorted(liste, key=lambda k: (not k["auto"], k["name"].lower()))
+        liste.append({"id": w.schluessel, "name": w.name, "rohwert": True, "modell": "Entitäten ohne Gerät"})
+    return sorted(liste, key=lambda k: (not k["rohwert"], k["name"].lower()))
 
 
-def finde_waagen(hass: HomeAssistant, auswahl: list[str] | None = None) -> list[Waage]:
-    """Waagen suchen; auswahl = von Hand gewählte Geräte (device_id oder „praefix:…“), None = automatisch"""
+def finde_waagen(hass: HomeAssistant, auswahl: list[str]) -> list[Waage]:
+    """Die gewählten Waagen (device_id oder „praefix:…“) mit ihren Entitäten"""
     ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
     waagen: dict[str, Waage] = {}
 
-    # 1. Geräte: automatisch die mit „Waage Rohwert“, sonst die gewählten
-    ids = _auto_geraete(hass) if auswahl is None else [x for x in auswahl if not x.startswith("praefix:")]
+    # 1. Geräte
+    ids = [x for x in auswahl if not x.startswith("praefix:")]
     for device_id in ids:
         dev = dev_reg.async_get(device_id)
         if dev is None:
@@ -117,9 +126,11 @@ def finde_waagen(hass: HomeAssistant, auswahl: list[str] | None = None) -> list[
 
     # 2. Entitäten ohne Gerät: über den Präfix der Entitäts-ID
     belegt = {eid for w in waagen.values() for eid in w.entitaeten.values()}
-    for w in _praefix_waagen(hass, belegt):
-        if auswahl is None or w.schluessel in auswahl:
-            waagen[w.schluessel] = w
+    praefixe = {x for x in auswahl if x.startswith("praefix:")}
+    if praefixe:
+        for w in _praefix_waagen(hass, belegt):
+            if w.schluessel in praefixe:
+                waagen[w.schluessel] = w
     return sorted(waagen.values(), key=lambda w: w.name.lower())
 
 

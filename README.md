@@ -20,8 +20,8 @@ Messung, wertet die Messqualität aus und sagt, wie die Wägung besser wird – 
 Updates zeigt HACS danach automatisch an. Ohne HACS: Ordner `custom_components/propan_o_mat` nach
 `<config>/custom_components/` kopieren und neu starten.
 
-**Voraussetzungen:** Home Assistant ab 2024.7, eine PROPAN-O-MAT-Waage über ESPHome eingebunden. Alle Waagen werden automatisch
-gefunden (jedes Gerät mit dem Sensor „Waage Rohwert“). Für den Schalter „Waage wach halten“ braucht es den Helfer, den die Firmware
+**Voraussetzungen:** Home Assistant ab 2024.7, eine PROPAN-O-MAT-Waage über ESPHome eingebunden. Die Waage(n) im Panel unter
+Einstellungen (Zahnrad) eintragen – das Eingabefeld schlägt alle ESPHome-Geräte vor. Für den Schalter „Waage wach halten“ braucht es den Helfer, den die Firmware
 abfragt:
 
 ```yaml

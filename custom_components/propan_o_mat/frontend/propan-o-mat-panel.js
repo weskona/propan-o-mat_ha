@@ -360,12 +360,11 @@ class PropanOMatPanel extends HTMLElement {
     const inhalt = sr.getElementById("inhalt");
     inhalt.classList.toggle("load", this._laedt);
     if (!this._geraete.length) {
-      inhalt.innerHTML = `<div class="grid two"><div class="col"><div class="panel"><div class="hd"><div class="ttl">Keine Waage gefunden</div></div>
-        <p class="note">Das Panel sucht automatisch Geräte mit dem Sensor <b>„Waage Rohwert“</b> aus der PROPAN-O-MAT-Firmware.
-        Die Waage muss in Home Assistant eingebunden sein (Einstellungen → Geräte & Dienste → ESPHome; beim Hinzufügen aufwecken mit
-        WAKE-Taster oder USB). Oder das Gerät unten unter „Waagen“ von Hand als Waage wählen.
+      inhalt.innerHTML = `<div class="grid two"><div class="col"><div class="panel"><div class="hd"><div class="ttl">Noch keine Waage gewählt</div></div>
+        <p class="note">Unter <b>„Waagen“</b> das ESPHome-Gerät der Waage eintragen. Die Waage muss dafür in Home Assistant eingebunden
+        sein (Einstellungen → Geräte & Dienste → ESPHome; beim Hinzufügen aufwecken mit WAKE-Taster oder USB).
         ${this._fehler ? `<br><span class="c-red">Fehler: ${esc(this._fehler)}</span>` : ""}</p>
-        <div class="btns" style="margin-top:14px"><button class="btn cyan" data-act="neu">Erneut suchen</button></div></div></div>
+        <div class="btns" style="margin-top:14px"><button class="btn cyan" data-act="neu">Neu laden</button></div></div></div>
         <div class="col">${this._waagenAuswahl()}</div></div>`;
       return;
     }
@@ -760,6 +759,17 @@ class PropanOMatPanel extends HTMLElement {
     return `noch keiner – „Waage wach halten“ 2–3× für 2–3 min einschalten, am besten nach längerem Schlaf (bisher ${n} passende Wachphase${n === 1 ? "" : "n"})`;
   }
 
+  async _waageDazu(text) {
+    const k = this._kand, t = (text || "").trim().toLowerCase();
+    if (!k || !t) { this._meldung("Gerätenamen eintragen oder aus der Liste wählen", true); return; }
+    const frei = k.geraete.filter((g) => !(k.auswahl || []).includes(g.id));
+    const treffer = frei.filter((g) => g.name.toLowerCase() === t);
+    const worte = t.split(/\s+/);                                       // alle getippten Wortteile müssen vorkommen
+    const teil = treffer.length ? treffer : frei.filter((g) => worte.every((w) => g.name.toLowerCase().includes(w)));
+    if (teil.length !== 1) { this._meldung(teil.length ? "Mehrere Geräte passen – bitte genauer" : "Kein ESPHome-Gerät mit diesem Namen", true); return; }
+    if (await this._ws({ type: "propan_o_mat/auswahl", geraete: [...(k.auswahl || []), teil[0].id] }, `${teil[0].name} hinzugefügt`)) await this._geraeteLaden();
+  }
+
   _diagnose() {
     const z = this._zeiten || {}, d = this._daten || {};
     const s = (ms) => (ms === undefined ? "–" : `${num(ms / 1000, 1)} s`);
@@ -778,20 +788,26 @@ class PropanOMatPanel extends HTMLElement {
     const k = this._kand;
     if (!k || k.fehler) return `<div class="panel"><div class="hd"><div class="ttl">Waagen</div></div><p class="note">Geräteliste nicht verfügbar${k?.fehler ? `: <span class="c-red">${esc(k.fehler)}</span>` : "."}
       ${k?.fehler && /unknown|unbekannt/i.test(k.fehler) ? "<br>Meist hilft ein Neustart von Home Assistant nach dem Update der Integration." : ""}</p></div>`;
-    const auto = k.auswahl === null || k.auswahl === undefined;
-    const gewaehlt = new Set(auto ? k.geraete.filter((g) => g.auto).map((g) => g.id) : k.auswahl);
+    const gewaehlt = k.auswahl || [];
+    const info = (id) => k.geraete.find((g) => g.id === id) || this._geraete.find((g) => g.id === id) || { id, name: id };
+    const frei = k.geraete.filter((g) => !gewaehlt.includes(g.id));
     return `<div class="panel">
-      <div class="hd"><div class="ttl">Waagen</div><div class="lbl">${auto ? "automatisch" : "von Hand gewählt"}</div></div>
-      <p class="note" style="margin-top:0">Welche Geräte das Panel als Waage zeigt. Automatisch sind das alle mit dem Sensor „Waage Rohwert“;
-        hier lassen sich Waagen dazunehmen oder ausblenden. Zur Auswahl stehen alle ESPHome-Geräte.</p>
-      <div class="col" style="gap:8px;margin-top:12px">
-        ${k.geraete.length ? k.geraete.map((g) => `<button class="toggle ${gewaehlt.has(g.id) ? "on" : ""}" data-act="waage" data-id="${esc(g.id)}">
-          <span class="sw"></span><span><b>${esc(g.name)}</b><em>${esc(g.modell || "")}${g.auto ? `${g.modell ? " · " : ""}Waage Rohwert gefunden` : ""}</em></span></button>`).join("")
-          : `<p class="note">Keine ESPHome-Geräte in Home Assistant gefunden.</p>`}
+      <div class="hd"><div class="ttl">Waagen</div><div class="lbl">${gewaehlt.length || "keine"}</div></div>
+      <div class="col" style="gap:8px">
+        ${gewaehlt.map((id) => { const g = info(id); return `<div class="toggle on" style="cursor:default"><ha-icon icon="mdi:scale"></ha-icon>
+          <span style="flex:1"><b>${esc(g.name)}</b><em>${esc(g.modell || "")}</em></span>
+          <button class="btn ghost" data-act="waage-weg" data-id="${esc(id)}" aria-label="Entfernen"><ha-icon icon="mdi:close"></ha-icon></button></div>`; }).join("")}
       </div>
-      ${auto ? "" : `<div class="btns" style="margin-top:14px"><button class="btn ghost" data-act="waage-auto"><ha-icon icon="mdi:auto-fix"></ha-icon>Wieder automatisch suchen</button></div>`}
+      <div class="fld" style="margin-top:${gewaehlt.length ? 14 : 0}px"><label for="waage-neu">Waage hinzufügen (ESPHome-Gerät)</label>
+        <div class="form"><input class="in" id="waage-neu" list="waage-liste" autocomplete="off" placeholder="Name tippen …" style="flex:1;min-width:0">
+          <button class="btn" data-act="waage-dazu"><ha-icon icon="mdi:plus"></ha-icon>Hinzufügen</button></div>
+        <datalist id="waage-liste">${frei.map((g) => `<option value="${esc(g.name)}">${esc([g.modell, g.rohwert ? "PROPAN-O-MAT-Firmware" : ""].filter(Boolean).join(" · "))}</option>`).join("")}</datalist>
+      </div>
+      <p class="note">Zur Auswahl stehen alle ESPHome-Geräte in Home Assistant${frei.some((g) => g.rohwert) ? ", Geräte mit der PROPAN-O-MAT-Firmware zuerst" : ""}.
+        ${frei.length ? "" : "Keine weiteren ESPHome-Geräte vorhanden."}</p>
     </div>`;
   }
+
 
   /* ---------- Aktionen */
   _meldung(text, fehler = false) {
@@ -861,16 +877,14 @@ class PropanOMatPanel extends HTMLElement {
         this._meldung("Befehl an die Waage gesendet");
         break;
       }
-      case "waage": {
-        const k = this._kand, id2 = el.dataset.id;
-        const auswahl = new Set(k.auswahl ?? k.geraete.filter((g) => g.auto).map((g) => g.id));
-        auswahl.has(id2) ? auswahl.delete(id2) : auswahl.add(id2);
-        if (await this._ws({ type: "propan_o_mat/auswahl", geraete: [...auswahl] }, "Gespeichert")) await this._geraeteLaden();
+      case "waage-dazu":
+        await this._waageDazu(sr.getElementById("waage-neu")?.value);
+        break;
+      case "waage-weg": {
+        const g = (this._kand.auswahl || []).filter((x) => x !== el.dataset.id);
+        if (await this._ws({ type: "propan_o_mat/auswahl", geraete: g }, "Entfernt")) await this._geraeteLaden();
         break;
       }
-      case "waage-auto":
-        if (await this._ws({ type: "propan_o_mat/auswahl", geraete: null }, "Automatische Suche an")) await this._geraeteLaden();
-        break;
       case "korrektur": {
         const werte = JSON.parse(el.dataset.werte);
         if (!confirm(`${el.dataset.notiz} in die Waage schreiben?\n${Object.entries(werte).map(([k, v]) => `${k} = ${v}`).join("\n")}`)) return;
@@ -909,6 +923,9 @@ class PropanOMatPanel extends HTMLElement {
       this._daten = null;
       try { localStorage.setItem("propan_o_mat_geraet", this._geraet.id); } catch (x) { /* egal */ }
       await this._auswerten();
+    } else if (t.id === "waage-neu") {
+      const k = this._kand;                                          // aus der Liste gewählt → gleich hinzufügen
+      if (k?.geraete.some((g) => g.name === t.value && !(k.auswahl || []).includes(g.id))) await this._waageDazu(t.value);
     } else if (t.id === "temp") {
       const r = await this._ws({ type: "propan_o_mat/einstellungen", geraet: this._geraet.id, temp_entity: t.value || null }, "Gespeichert");
       if (r) this._geraet.temp_entity = r.temp_entity;

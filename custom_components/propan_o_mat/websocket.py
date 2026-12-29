@@ -198,16 +198,17 @@ async def ws_korrektur(hass: HomeAssistant, connection, msg: dict[str, Any]) -> 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/kandidaten"})
 @callback
 def ws_kandidaten(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
-    """Geräte, die als Waage gewählt werden können, und die aktuelle Auswahl (None = automatisch)"""
+    """ESPHome-Geräte, die als Waage gewählt werden können, und die aktuelle Auswahl"""
     v = _verwaltung(hass, connection, msg)
     if v is None:
         return
-    connection.send_result(msg["id"], {"auswahl": v.einstellungen.get("auswahl"), "geraete": kandidaten(hass)})
+    auswahl = v.einstellungen.get("auswahl") or []
+    connection.send_result(msg["id"], {"auswahl": auswahl, "geraete": kandidaten(hass, auswahl)})
 
 
 @websocket_api.websocket_command({
     vol.Required("type"): f"{DOMAIN}/auswahl",
-    vol.Required("geraete"): vol.Any(None, [str]),       # None = automatisch suchen
+    vol.Required("geraete"): [str],
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -215,10 +216,7 @@ async def ws_auswahl(hass: HomeAssistant, connection, msg: dict[str, Any]) -> No
     v = _verwaltung(hass, connection, msg)
     if v is None:
         return
-    if msg["geraete"] is None:
-        v.einstellungen.pop("auswahl", None)
-    else:
-        v.einstellungen["auswahl"] = list(dict.fromkeys(msg["geraete"]))
+    v.einstellungen["auswahl"] = list(dict.fromkeys(msg["geraete"]))
     await v.store.async_save(v.einstellungen)
     v.aktualisieren()
     connection.send_result(msg["id"], {"auswahl": v.einstellungen.get("auswahl"), "anzahl": len(v.waagen)})

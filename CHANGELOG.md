@@ -15,9 +15,15 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
 
 ## [Unveröffentlicht]
 
+### Geändert
+- **Keine automatische Suche nach Waagen mehr:** Die Waagen trägt man im Panel unter Einstellungen ein – Eingabefeld mit
+  Vorschlagsliste aller ESPHome-Geräte (filtert beim Tippen, Geräte mit PROPAN-O-MAT-Firmware zuerst), Entfernen per ✕.
+  Beim ersten Start übernimmt die Integration einmalig die bisher gefundenen Waagen, danach gilt nur die Auswahl
+
 ### Behoben
-- Panel lud bei vielen Entitäten in HA lange (mehrere Sekunden, HA dabei blockiert): Die Suche nach Waagen hat für jede
-  Entität die Namensliste neu aufbereitet. Jetzt einmal vorab – über 200-mal schneller
+- Panel lud bei vielen Entitäten in HA lange (mehrere Sekunden, HA dabei blockiert): Die automatische Suche ging bei jedem
+  Öffnen alle Entitäten durch und bereitete dabei für jede die Namensliste neu auf. Entfällt jetzt; die Zuordnung der
+  Entitäten einer gewählten Waage ist zudem über 200-mal schneller
 
 ## [1.1.2] - 2026-12-29
 

@@ -31,7 +31,7 @@ from homeassistant.util import slugify
 from . import protokoll
 from .analyse import auswerten
 from .const import CONF_AUFBEWAHRUNG, DOMAIN, KORREKTUREN, PROTOKOLL_WERTE, STANDARD_AUFBEWAHRUNG
-from .geraete import Waage, finde_waagen
+from .geraete import Waage, erstauswahl, finde_waagen
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +69,10 @@ class Verwaltung:
     async def async_start(self) -> None:
         self.einstellungen = await self.store.async_load() or {"geraete": {}}
         self.einstellungen.setdefault("geraete", {})
+        if not isinstance(self.einstellungen.get("auswahl"), list):
+            # Erster Start (oder Stand vor der Auswahl im Panel): einmalig die Waagen übernehmen, die bisher automatisch gefunden
+            # wurden. Danach gilt nur noch die Auswahl im Panel – keine automatische Suche mehr.
+            self._erstauswahl_offen = True
         self.aktualisieren()
         self._abmelden.append(self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._registry_geaendert))
         if self.hass.state is not CoreState.running:   # Vorlagen-/ESPHome-Entitäten sind erst nach dem Start alle da
@@ -91,6 +95,14 @@ class Verwaltung:
         self._start_ab = None
         self.aktualisieren()
 
+    def _erstauswahl(self) -> None:
+        """beim ersten Aufruf nach dem Start von HA (Entitäten sind dann alle angemeldet)"""
+        if getattr(self, "_erstauswahl_offen", False) and self.hass.state is CoreState.running:
+            self._erstauswahl_offen = False
+            self.einstellungen["auswahl"] = erstauswahl(self.hass)
+            self.store.async_delay_save(lambda: self.einstellungen, 1)
+            _LOGGER.info("PROPAN-O-MAT: Waagen übernommen: %s", self.einstellungen["auswahl"])
+
     @callback
     def _registry_geaendert(self, _event: Event) -> None:
         async_call_later(self.hass, 2, self._spaeter_aktualisieren)
@@ -107,7 +119,8 @@ class Verwaltung:
     @callback
     def aktualisieren(self, erzwingen: bool = False) -> None:
         """Waagen neu suchen und Protokoll-Tracker neu setzen"""
-        neu = {w.schluessel: w for w in finde_waagen(self.hass, self.einstellungen.get("auswahl"))}
+        self._erstauswahl()
+        neu = {w.schluessel: w for w in finde_waagen(self.hass, self.einstellungen.get("auswahl") or [])}
         if not erzwingen and getattr(self, "_tracker", None) and \
                 {k: (w.name, w.entitaeten) for k, w in neu.items()} == {k: (w.name, w.entitaeten) for k, w in self.waagen.items()}:
             return
