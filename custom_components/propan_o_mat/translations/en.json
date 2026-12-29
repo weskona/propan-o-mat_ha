@@ -1,0 +1,27 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "PROPAN-O-MAT",
+        "description": "Logs the readings of all PROPAN-O-MAT scales (ESPHome) and adds the PROPAN-O-MAT side panel with analysis. Scales are found automatically.",
+        "data": {
+          "aufbewahrung_tage": "Keep log (days)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "PROPAN-O-MAT is already set up.",
+      "single_instance_allowed": "PROPAN-O-MAT is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PROPAN-O-MAT",
+        "data": {
+          "aufbewahrung_tage": "Keep log (days)"
+        }
+      }
+    }
+  }
+}

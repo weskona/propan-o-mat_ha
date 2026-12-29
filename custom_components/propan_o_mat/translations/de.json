@@ -1,0 +1,27 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "PROPAN-O-MAT",
+        "description": "Protokolliert die Messwerte aller PROPAN-O-MAT-Waagen (ESPHome) und fügt das Seitenpanel „PROPAN-O-MAT“ mit Auswertung hinzu. Die Waagen werden automatisch gefunden.",
+        "data": {
+          "aufbewahrung_tage": "Protokoll aufbewahren (Tage)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "PROPAN-O-MAT ist schon eingerichtet.",
+      "single_instance_allowed": "PROPAN-O-MAT ist schon eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "PROPAN-O-MAT",
+        "data": {
+          "aufbewahrung_tage": "Protokoll aufbewahren (Tage)"
+        }
+      }
+    }
+  }
+}

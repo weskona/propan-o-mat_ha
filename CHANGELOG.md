@@ -1,0 +1,30 @@
+# Changelog
+
+Alle nennenswerten Änderungen an der Home-Assistant-Integration PROPAN-O-MAT stehen in dieser Datei.
+
+Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), die Versionierung folgt
+[Semantic Versioning](https://semver.org/lang/de/):
+
+- **MAJOR** – Logdatei, Einstellungen oder Voraussetzungen ändern sich inkompatibel (z. B. neue Mindestversion von Home Assistant)
+- **MINOR** – neue Funktionen, abwärtskompatibel
+- **PATCH** – Fehlerbehebungen
+
+Die Version steht in `custom_components/propan_o_mat/manifest.json`. Für eine neue Version den Inhalt von
+`## [Unveröffentlicht]` in einen Abschnitt `## [X.Y.Z] - JJJJ-MM-TT` verschieben, die Links unten ergänzen und die Version im
+Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt als Text an.
+
+## [Unveröffentlicht]
+
+## [1.0.0] - 2026-12-29
+
+### Hinzugefügt
+- Seitenpanel PROPAN-O-MAT im Glow-Design (Schrift Outfit eingebettet) mit Übersicht, Analyse, Kalibrierung und Protokoll;
+  mehrere Waagen auswählbar
+- Logdatei je Waage (CSV unter `<config>/propan_o_mat/`), Download, Übernahme aus dem Recorder
+- Auswertung mit Empfehlungen: Rauschen, Streuung der Messzyklen, Einschwingen nach dem Aufwachen, Tagesgang,
+  Temperatur- und Akkueinfluss, Ausreißer, fehlende Meldungen, Verbrauch
+- Kalibrierhilfe mit Referenzgewichten (Vorschlag für Nullpunkt und Faktor, Fehler bei voller Flasche, Linearität)
+- Installation über HACS (benutzerdefiniertes Repository)
+
+[Unveröffentlicht]: https://github.com/weskona/propan-o-mat_ha/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/weskona/propan-o-mat_ha/releases/tag/v1.0.0
