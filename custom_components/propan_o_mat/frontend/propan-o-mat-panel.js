@@ -26,6 +26,7 @@ ha-icon{--mdc-icon-size:18px;display:inline-flex;vertical-align:-3px}
 .nav{display:flex;gap:2px;padding:4px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid var(--line);margin:0 auto}
 .nav button{padding:7px 14px;border-radius:10px;font-size:14.5px;font-weight:500;color:var(--muted);white-space:nowrap}
 .nav button.on{background:rgba(255,255,255,.09);color:var(--text);font-weight:600}
+.nav button.ico{padding:7px 10px;display:flex;align-items:center}.nav button.ico ha-icon{--mdc-icon-size:19px}
 .dev{position:relative}.dev:empty{display:none}
 .dev select{appearance:none;font:inherit;font-size:14.5px;font-weight:600;color:var(--text);background:rgba(255,255,255,.045);border:1px solid var(--line);
   border-radius:14px;padding:8px 34px 8px 14px;cursor:pointer}
@@ -128,7 +129,10 @@ const LOGO = `<svg viewBox="0 0 64 64"><defs><linearGradient id="fl" x1="0" y1="
 <path fill="url(#fl)" d="M32 4c4 10 14 16 14 30a14 14 0 0 1-28 0c0-7 3-11 6-15 0 6 3 9 6 9-3-8 0-17 2-24z"/>
 <path fill="#38bdf8" d="M32 38c2 4 6 6 6 10a6 6 0 0 1-12 0c0-4 4-6 6-10z"/></svg>`;
 
-const TABS = [["uebersicht", "Übersicht"], ["analyse", "Analyse"], ["kalibrierung", "Kalibrierung"], ["protokoll", "Protokoll"]];
+const TABS = [["uebersicht", "Übersicht"], ["analyse", "Analyse"], ["kalibrierung", "Kalibrierung"], ["protokoll", "Protokoll"],
+  ["einstellungen", `<ha-icon icon="mdi:cog-outline"></ha-icon>`, "Einstellungen"]];
+/* Fehler aus callWS lesbar machen (HA liefert {code, message}, manchmal auch nur einen Code) */
+const fehlerText = (e) => (e && (e.message || e.code)) || (e && typeof e === "object" ? JSON.stringify(e) : String(e));
 const ZEITRAUM = [[1, "1 T"], [7, "7 T"], [30, "30 T"], [90, "90 T"], [365, "1 J"]];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -248,9 +252,11 @@ class PropanOMatPanel extends HTMLElement {
     await this._geraeteLaden();
   }
 
-  async _geraeteLaden() {
+  async _geraeteLaden(versuch = 0) {
     try {
       const r = await this._hass.callWS({ type: "propan_o_mat/geraete" });
+      this._fehler = null;
+      this._kand = await this._hass.callWS({ type: "propan_o_mat/kandidaten" }).catch(() => null);
       this._geraete = r.geraete;
       this._wach = r.wach_entity;
       let wahl = null;
@@ -258,7 +264,8 @@ class PropanOMatPanel extends HTMLElement {
       this._geraet = this._geraete.find((d) => d.id === wahl) || this._geraete[0] || null;
       await this._auswerten();
     } catch (e) {
-      this._fehler = e.message || String(e);
+      if (versuch < 2) { await new Promise((ok) => setTimeout(ok, 1500)); return this._geraeteLaden(versuch + 1); }   // Verbindung beim Start noch nicht bereit
+      this._fehler = fehlerText(e);
       this._render();
     }
   }
@@ -271,7 +278,7 @@ class PropanOMatPanel extends HTMLElement {
       this._daten = await this._hass.callWS({ type: "propan_o_mat/auswertung", geraet: this._geraet.id, tage: this._tage });
       this._fehler = null;
     } catch (e) {
-      this._fehler = e.message || String(e);
+      this._fehler = fehlerText(e);
     }
     this._laedt = false;
     this._render();
@@ -299,7 +306,7 @@ class PropanOMatPanel extends HTMLElement {
           <div class="menu"><ha-menu-button></ha-menu-button></div>
           <div class="brand">${LOGO}<span>PROPAN-O-MAT</span></div>
           <div class="dev" id="dev"></div>
-          <div class="nav" id="nav">${TABS.map(([k, t]) => `<button data-act="tab" data-tab="${k}">${t}</button>`).join("")}</div>
+          <div class="nav" id="nav">${TABS.map(([k, t, titel]) => `<button data-act="tab" data-tab="${k}"${titel ? ` title="${titel}" aria-label="${titel}" class="ico"` : ""}>${t}</button>`).join("")}</div>
         </div>
         <div id="inhalt"></div>
       </div>`;
@@ -317,14 +324,17 @@ class PropanOMatPanel extends HTMLElement {
     const inhalt = sr.getElementById("inhalt");
     inhalt.classList.toggle("load", this._laedt);
     if (!this._geraete.length) {
-      inhalt.innerHTML = `<div class="panel"><div class="hd"><div class="ttl">Keine Waage gefunden</div></div>
+      inhalt.innerHTML = `<div class="grid two"><div class="col"><div class="panel"><div class="hd"><div class="ttl">Keine Waage gefunden</div></div>
         <p class="note">Das Panel sucht Geräte mit dem Sensor <b>„Waage Rohwert“</b> aus der ESPHome-Firmware <b>gasflaschenwaage.yaml</b>.
-        Die Waage in Home Assistant hinzufügen (Einstellungen → Geräte & Dienste → ESPHome) und dabei aufwecken (WAKE-Taster oder USB).
-        ${this._fehler ? `<br><span class="c-red">${esc(this._fehler)}</span>` : ""}</p>
-        <div class="btns" style="margin-top:14px"><button class="btn cyan" data-act="neu">Erneut suchen</button></div></div>`;
+        Die Waage in Home Assistant hinzufügen (Einstellungen → Geräte & Dienste → ESPHome) und dabei aufwecken (WAKE-Taster oder USB) –
+        oder das Gerät unter „Waagen“ von Hand als Waage wählen.
+        ${this._fehler ? `<br><span class="c-red">Fehler: ${esc(this._fehler)}</span>` : ""}</p>
+        <div class="btns" style="margin-top:14px"><button class="btn cyan" data-act="neu">Erneut suchen</button></div></div></div>
+        <div class="col">${this._waagenAuswahl()}</div></div>`;
       return;
     }
-    const f = { uebersicht: this._uebersicht, analyse: this._analyse, kalibrierung: this._kalibrierung, protokoll: this._protokoll }[this._tab] || this._uebersicht;
+    const f = { uebersicht: this._uebersicht, analyse: this._analyse, kalibrierung: this._kalibrierung, protokoll: this._protokoll,
+      einstellungen: this._einstellungen }[this._tab] || this._uebersicht;
     inhalt.innerHTML = (this._fehler ? `<div class="panel" style="margin-bottom:20px"><span class="c-red">${esc(this._fehler)}</span></div>` : "") + f.call(this);
     this._live();
   }
@@ -540,7 +550,7 @@ class PropanOMatPanel extends HTMLElement {
             ${this._tile("Anstiege", `${d.anzahl_anstiege ?? "–"}`, "bleibend, ohne Wechsel")}
             ${this._tile("Streuung Tag", d.streuung_residuen_kg == null ? "–" : `± ${g(d.streuung_residuen_kg)}<small>g</small>`, "um das Tagesmittel")}
           </div>
-          ${this._geraet.temp_entity ? "" : `<p class="note">Für den Temperatureinfluss unter <b>Protokoll → Einstellungen</b> einen Temperatursensor am Aufstellort wählen.</p>`}
+          ${this._geraet.temp_entity ? "" : `<p class="note">Für den Temperatureinfluss unter <b>Einstellungen</b> (Zahnrad) einen Temperatursensor am Aufstellort wählen.</p>`}
           ${this._korrBox("Temperaturausgleich",
             this._wert("temp_k") === null ? "–" : `${num(this._wert("temp_k"), 1)} g/K · Bezug ${num(this._wert("temp_ref"), 1)} °C`
               + (this._wert("temp_fw") === null ? ` · <span class="c-orange">Waage bekommt keine Temperatur</span>` : ` · jetzt ${num(this._wert("temp_fw"), 1)} °C`),
@@ -645,8 +655,6 @@ class PropanOMatPanel extends HTMLElement {
   /* ---------- Reiter: Protokoll */
   _protokoll() {
     const d = this._daten || {};
-    const temps = Object.values(this._hass.states).filter((s) => s.attributes?.device_class === "temperature" && s.entity_id.startsWith("sensor."))
-      .sort((a, b) => (a.attributes.friendly_name || "").localeCompare(b.attributes.friendly_name || ""));
     const ev = d.ereignisse || [];
     const typen = { referenz: ["Referenz", "c-gold"], notiz: ["Notiz", "c-violet"], flaschenwechsel: ["Flaschenwechsel", "c-green"], korrektur: ["Korrektur", "c-cyan"] };
     return `<div class="grid two">
@@ -685,13 +693,43 @@ class PropanOMatPanel extends HTMLElement {
             <button class="btn" data-act="import"><ha-icon icon="mdi:database-import-outline"></ha-icon>Aus Recorder übernehmen</button>
           </div>
         </div>
+      </div>
+    </div>`;
+  }
+
+  /* ---------- Reiter: Einstellungen */
+  _einstellungen() {
+    const temps = Object.values(this._hass.states).filter((s) => s.attributes?.device_class === "temperature" && s.entity_id.startsWith("sensor."))
+      .sort((a, b) => (a.attributes.friendly_name || "").localeCompare(b.attributes.friendly_name || ""));
+    return `<div class="grid two">
+      <div class="col">${this._waagenAuswahl()}</div>
+      <div class="col">
         <div class="panel">
-          <div class="hd"><div class="ttl">Einstellungen</div></div>
+          <div class="hd"><div class="ttl">Temperatursensor</div><div class="lbl">${esc(this._geraet.name)}</div></div>
           <div class="fld"><label for="temp">Temperatursensor am Aufstellort</label>
             <select class="in" id="temp"><option value="">– keiner –</option>${temps.map((s) => `<option value="${esc(s.entity_id)}" ${s.entity_id === this._geraet.temp_entity ? "selected" : ""}>${esc(s.attributes.friendly_name || s.entity_id)}</option>`).join("")}</select></div>
-          <p class="note">Wird mit jedem Messwert gespeichert. Daraus berechnet die Analyse, wie stark die Temperatur das Gewicht verschiebt.</p>
+          <p class="note">Wird mit jedem Messwert gespeichert. Daraus berechnet die Analyse, wie stark die Temperatur das Gewicht verschiebt.
+            Für den Temperaturausgleich in der Waage denselben Sensor in der Gerätedatei eintragen: <code>temperatur_sensor: ${esc(this._geraet.temp_entity || "sensor.…")}</code>.</p>
         </div>
       </div>
+    </div>`;
+  }
+
+  _waagenAuswahl() {
+    const k = this._kand;
+    if (!k) return `<div class="panel"><div class="hd"><div class="ttl">Waagen</div></div><p class="note">Geräteliste nicht verfügbar.</p></div>`;
+    const auto = k.auswahl === null || k.auswahl === undefined;
+    const gewaehlt = new Set(auto ? k.geraete.filter((g) => g.auto).map((g) => g.id) : k.auswahl);
+    return `<div class="panel">
+      <div class="hd"><div class="ttl">Waagen</div><div class="lbl">${auto ? "automatisch" : "von Hand gewählt"}</div></div>
+      <p class="note" style="margin-top:0">Welche Geräte das Panel als Waage zeigt. Automatisch sind das alle mit dem Sensor „Waage Rohwert“;
+        hier lassen sich Waagen dazunehmen oder ausblenden. Zur Auswahl stehen alle ESPHome-Geräte.</p>
+      <div class="col" style="gap:8px;margin-top:12px">
+        ${k.geraete.length ? k.geraete.map((g) => `<button class="toggle ${gewaehlt.has(g.id) ? "on" : ""}" data-act="waage" data-id="${esc(g.id)}">
+          <span class="sw"></span><span><b>${esc(g.name)}</b><em>${esc(g.modell || "")}${g.auto ? `${g.modell ? " · " : ""}Waage Rohwert gefunden` : ""}</em></span></button>`).join("")
+          : `<p class="note">Keine ESPHome-Geräte in Home Assistant gefunden.</p>`}
+      </div>
+      ${auto ? "" : `<div class="btns" style="margin-top:14px"><button class="btn ghost" data-act="waage-auto"><ha-icon icon="mdi:auto-fix"></ha-icon>Wieder automatisch suchen</button></div>`}
     </div>`;
   }
 
@@ -711,7 +749,7 @@ class PropanOMatPanel extends HTMLElement {
       if (erfolg) this._meldung(typeof erfolg === "function" ? erfolg(r) : erfolg);
       return r;
     } catch (e) {
-      this._meldung(e.message || String(e), true);
+      this._meldung(fehlerText(e), true);
       return null;
     }
   }
@@ -763,6 +801,16 @@ class PropanOMatPanel extends HTMLElement {
         this._meldung("Befehl an die Waage gesendet");
         break;
       }
+      case "waage": {
+        const k = this._kand, id2 = el.dataset.id;
+        const auswahl = new Set(k.auswahl ?? k.geraete.filter((g) => g.auto).map((g) => g.id));
+        auswahl.has(id2) ? auswahl.delete(id2) : auswahl.add(id2);
+        if (await this._ws({ type: "propan_o_mat/auswahl", geraete: [...auswahl] }, "Gespeichert")) await this._geraeteLaden();
+        break;
+      }
+      case "waage-auto":
+        if (await this._ws({ type: "propan_o_mat/auswahl", geraete: null }, "Automatische Suche an")) await this._geraeteLaden();
+        break;
       case "korrektur": {
         const werte = JSON.parse(el.dataset.werte);
         if (!confirm(`${el.dataset.notiz} in die Waage schreiben?\n${Object.entries(werte).map(([k, v]) => `${k} = ${v}`).join("\n")}`)) return;

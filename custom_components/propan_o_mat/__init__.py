@@ -104,7 +104,7 @@ class Verwaltung:
     @callback
     def aktualisieren(self) -> None:
         """Waagen neu suchen und Protokoll-Tracker neu setzen"""
-        neu = {w.schluessel: w for w in finde_waagen(self.hass)}
+        neu = {w.schluessel: w for w in finde_waagen(self.hass, self.einstellungen.get("auswahl"))}
         if {k: (w.name, w.entitaeten) for k, w in neu.items()} == {k: (w.name, w.entitaeten) for k, w in self.waagen.items()} \
                 and getattr(self, "_tracker", None):
             return

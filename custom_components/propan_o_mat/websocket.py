@@ -13,10 +13,12 @@ from homeassistant.util import dt as dt_util
 
 from .analyse import auswerten
 from .const import DOMAIN, KORREKTUREN, VERSION, WACH_ENTITY
+from .geraete import kandidaten
 
 
 def registrieren(hass: HomeAssistant) -> None:
-    for befehl in (ws_geraete, ws_auswertung, ws_ereignis, ws_referenz, ws_einstellungen, ws_import, ws_korrektur):
+    for befehl in (ws_geraete, ws_auswertung, ws_ereignis, ws_referenz, ws_einstellungen, ws_import, ws_korrektur,
+                   ws_kandidaten, ws_auswahl):
         websocket_api.async_register_command(hass, befehl)
 
 
@@ -51,6 +53,7 @@ def ws_geraete(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     connection.send_result(msg["id"], {
         "version": VERSION,
         "wach_entity": WACH_ENTITY if hass.states.get(WACH_ENTITY) else None,
+        "auswahl": v.einstellungen.get("auswahl"),
         "geraete": [{
             "id": w.schluessel,
             "name": w.name,
@@ -191,3 +194,32 @@ async def ws_korrektur(hass: HomeAssistant, connection, msg: dict[str, Any]) -> 
         return
     erg = await v.async_korrektur(msg["geraet"], msg["werte"], msg["notiz"] or None)
     connection.send_result(msg["id"], erg)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/kandidaten"})
+@callback
+def ws_kandidaten(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    """Geräte, die als Waage gewählt werden können, und die aktuelle Auswahl (None = automatisch)"""
+    v = _verwaltung(hass, connection, msg)
+    if v is None:
+        return
+    connection.send_result(msg["id"], {"auswahl": v.einstellungen.get("auswahl"), "geraete": kandidaten(hass)})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/auswahl",
+    vol.Required("geraete"): vol.Any(None, [str]),       # None = automatisch suchen
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_auswahl(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
+    v = _verwaltung(hass, connection, msg)
+    if v is None:
+        return
+    if msg["geraete"] is None:
+        v.einstellungen.pop("auswahl", None)
+    else:
+        v.einstellungen["auswahl"] = list(dict.fromkeys(msg["geraete"]))
+    await v.store.async_save(v.einstellungen)
+    v.aktualisieren()
+    connection.send_result(msg["id"], {"auswahl": v.einstellungen.get("auswahl"), "anzahl": len(v.waagen)})

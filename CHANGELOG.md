@@ -26,6 +26,9 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
   HA (`temperatur_sensor` in der Gerätedatei, ohne HA bis 3 h die letzte); Diagnose „Zeit seit Wecken“, „Korrektur“,
   „Temperatur Ausgleich“; Webseite der Waage (`http://<IP>/`) zur Bedienung ohne Home Assistant
 
+- Panel: Reiter **Einstellungen** (Zahnrad) mit Auswahl der Waagen – automatisch alle Geräte mit „Waage Rohwert“, oder von Hand
+  beliebige ESPHome-Geräte dazunehmen bzw. ausblenden; der Temperatursensor ist von Protokoll dorthin umgezogen
+
 ### Geändert
 - Firmware: Sensoren „Akku“ und „Akku Spannung“ heißen jetzt „Batterie“ und „Batterie Spannung“ (neue Entitäts-IDs
   `sensor.<gerät>_batterie…`); die Integration erkennt alte und neue Namen
@@ -35,6 +38,8 @@ Manifest hochzählen – der Workflow legt dann das Release mit diesem Abschnitt
   Logdatei mit den Spalten `t_wach` und `korr` (alte Dateien werden beim Start umgestellt)
 
 ### Behoben
+- Panel: Fehler beim Laden erscheinen lesbar statt als „[object Object]“; beim Start (Verbindung der App noch nicht bereit) lädt
+  es bis zu zweimal neu
 - Firmware: ohne Home Assistant startet die Waage im Wartungs- bzw. USB-Betrieb nicht mehr alle 15 min neu (`api: reboot_timeout: 0s`)
 - Vorlagen holen die Firmware bei jedem Kompilieren neu (`refresh: 0s`); mit `1d` blieb ESPHome bis zu einen Tag beim alten Stand
 - Firmware: ohne Akku (USB-Betrieb) zeigt „Akku“ 100 % statt „unbekannt“, damit Akku-Warnungen in HA nicht anschlagen; neuer
